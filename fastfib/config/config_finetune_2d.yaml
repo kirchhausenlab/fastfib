@@ -1,0 +1,123 @@
+# Web Denoise template for 2D models: how fine-tuning and inference run. The network and
+# sigma_max come from the checkpoint (its record), not from here. Paths are filled in by the Denoise
+# page; set them for command-line use (??? marks a value that must be set).
+project: "fib_denoising"
+model_ndim: 2
+
+exp_dir: ???
+dashboard: "disabled"
+non_interactive: true
+seed: -1
+
+data:
+    dataset_dir: "${exp_dir}/dataset"
+    train_load_dir_list: ???
+    validation_load_dir_list: []
+    test_load_dir_list: []
+    patch_shape: [1, 256, 256]
+    patch_overlap: [0, 16, 16]
+    patch_extra_pad: [0, 16, 16]
+    max_workers: 8
+    num_shard_writers: 8
+    samples_per_shard: 128
+
+finetune:
+    train_dir: "${exp_dir}/finetune"
+    baseline_base_ckpt: ???
+    baseline_deblur_ckpt: ???
+
+    base:
+        detector_order: [0, 1]
+        enabled: true
+        dataset_dir: "${data.dataset_dir}"
+        train_dir: "${finetune.train_dir}/base"
+        init_ckpt: "${finetune.baseline_base_ckpt}"
+        load_ckpt: ""
+        print_freq: 100
+        save_freq: 1000
+        val_freq: 1000
+        batch_size: 128
+        num_workers: 8
+        sample_shuffle_buffer: 128
+        sample_shuffle_initial: 32
+        deterministic_data_order: false
+        enable_validation: false
+        channels_last_3d: false
+        mixed_precision: true
+        clip_grad: 5.0
+        compile: true
+        enable_megacache: true
+        megacache_dir: "${exp_dir}/megacache"
+        optim:
+            optim: "muon"
+            fused_adamw: false
+            capturable: false
+            base_lr: 1e-5
+            min_lr: 1e-6
+            weight_decay: 1e-5
+            epsilon: 1e-08
+            betas: [0.9, 0.999]
+            total_steps: 2000
+            warmup_steps: 250
+            muon_lr_ratio: 2.0
+            muon_weight_decay_ratio: 100.0
+            muon_momentum: 0.95
+
+    deblur:
+        detector_order: "${finetune.base.detector_order}"
+        enabled: true
+        dataset_dir: "${data.dataset_dir}"
+        train_dir: "${finetune.train_dir}/deblur"
+        base_ckpt: ""
+        init_deblur_ckpt: "${finetune.baseline_deblur_ckpt}"
+        load_ckpt: ""
+        print_freq: 100
+        save_freq: 1000
+        val_freq: 1000
+        batch_size: 128
+        num_workers: 8
+        sample_shuffle_buffer: 128
+        sample_shuffle_initial: 32
+        deterministic_data_order: false
+        enable_validation: false
+        channels_last_3d: false
+        mixed_precision: true
+        clip_grad: 5.0
+        compile: true
+        enable_megacache: true
+        megacache_dir: "${exp_dir}/megacache"
+        fourier_blur_pad_sigma: 5
+        lambda_anchor: 0.0
+        lambda_zero_consistency: 0.5
+        sigma_ramp_steps: 500
+        optim:
+            optim: "muon"
+            fused_adamw: false
+            capturable: false
+            base_lr: 1e-5
+            min_lr: 1e-6
+            weight_decay: 1e-5
+            epsilon: 1e-08
+            betas: [0.9, 0.999]
+            total_steps: 2000
+            warmup_steps: 250
+            muon_lr_ratio: 2.0
+            muon_weight_decay_ratio: 100.0
+            muon_momentum: 0.95
+
+inference:
+    detector_order: [0, 1]
+    experiment_index: 0
+    dataset_dir: "${exp_dir}/dataset/test"
+    inference_dir: "${exp_dir}/inference/test/${inference.experiment_index}"
+    load_ckpt: "${finetune.deblur.train_dir}/last.pt"
+    # Deblur strength per axis (0: no deblur); at most the sigma_max recorded in the checkpoint.
+    sigma: [0, 0]
+    quantiles: [0.01, 0.98]
+    max_save_workers: 128
+    print_freq: 100
+    batch_size: 256
+    num_workers: 8
+    compile: true
+    enable_megacache: true
+    megacache_dir: "${exp_dir}/megacache"

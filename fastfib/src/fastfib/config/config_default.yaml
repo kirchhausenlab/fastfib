@@ -1,0 +1,127 @@
+# Pretraining a 3D model from scratch: the current FastFIB recipe (Muon, validation and saves every
+# 1,000 steps). The Pretrain page uses this file as its template; for the command line, set the
+# values marked ??? (run directory, training sets, the deblur sigma_max).
+project: "fib_denoising"
+model_ndim: 3
+
+exp_dir: ???
+dashboard: "disabled"
+non_interactive: true
+seed: -1
+
+data:
+    dataset_dir: "${exp_dir}/dataset"
+    train_load_dir_list: ???
+    # Optional; validation runs only when train.enable_validation is on.
+    validation_load_dir_list: []
+    test_load_dir_list: []
+    patch_shape: [128, 128, 128]
+    patch_overlap: [32, 32, 32]
+    patch_extra_pad: [16, 16, 16]
+    max_workers: 8
+    num_shard_writers: 8
+    samples_per_shard: 128
+
+# The network of the model being created; read only by `train` (every other stage takes the
+# network from the checkpoint it starts from).
+model:
+    condition_on_input_stats: true
+    chs_hidden: 32
+    chs_in: 1
+    chs_out: 1
+    depth: 3
+    kernel_size: 3
+
+train:
+    dataset_dir: "${exp_dir}/dataset"
+    detector_order: [0, 1]
+    train_dir: "${exp_dir}/train"
+    load_ckpt: ""
+    print_freq: 100
+    save_freq: 1000
+    val_freq: 1000
+    batch_size: 8
+    num_workers: 8
+    sample_shuffle_buffer: 128
+    sample_shuffle_initial: 32
+    deterministic_data_order: false
+    enable_validation: true
+    channels_last_3d: true
+    mixed_precision: true
+    clip_grad: 5.0
+    compile: true
+    enable_megacache: true
+    megacache_dir: "${exp_dir}/megacache"
+    optim:
+        optim: "muon"
+        fused_adamw: false
+        capturable: false
+        base_lr: 1e-4
+        min_lr: 0.0
+        weight_decay: 1e-5
+        epsilon: 1e-08
+        betas: [0.9, 0.999]
+        total_steps: 100000
+        warmup_steps: 1000
+        muon_lr_ratio: 2.0
+        muon_weight_decay_ratio: 100.0
+        muon_momentum: 0.95
+
+train_deblur:
+    dataset_dir: "${train.dataset_dir}"
+    detector_order: "${train.detector_order}"
+    train_dir: "${exp_dir}/train_deblur"
+    load_ckpt: ""
+    base_ckpt: "${train.train_dir}/last.pt"
+    print_freq: "${train.print_freq}"
+    save_freq: "${train.save_freq}"
+    val_freq: "${train.val_freq}"
+    batch_size: 4
+    num_workers: "${train.num_workers}"
+    sample_shuffle_buffer: "${train.sample_shuffle_buffer}"
+    sample_shuffle_initial: "${train.sample_shuffle_initial}"
+    deterministic_data_order: "${train.deterministic_data_order}"
+    enable_validation: "${train.enable_validation}"
+    channels_last_3d: "${train.channels_last_3d}"
+    mixed_precision: "${train.mixed_precision}"
+    clip_grad: "${train.clip_grad}"
+    compile: "${train.compile}"
+    enable_megacache: "${train.enable_megacache}"
+    megacache_dir: "${train.megacache_dir}"
+    fourier_blur_pad_sigma: 5
+    # The largest blur (pixels, per axis) the deblur model learns to undo. No default: suggested 6
+    # for 1 nm data and 2 for 5 nm, scaled between them for other pixel sizes.
+    sigma_max: ???
+    lambda_anchor: 0.0
+    lambda_zero_consistency: 0.5
+    sigma_ramp_steps: 5000
+    optim:
+        optim: "muon"
+        fused_adamw: false
+        capturable: false
+        base_lr: 1e-4
+        min_lr: 0.0
+        weight_decay: 1e-5
+        epsilon: 1e-08
+        betas: [0.9, 0.999]
+        total_steps: 100000
+        warmup_steps: 1000
+        muon_lr_ratio: 2.0
+        muon_weight_decay_ratio: 100.0
+        muon_momentum: 0.95
+
+inference:
+    dataset_dir: "${exp_dir}/dataset/test"
+    detector_order: [0, 1]
+    inference_dir: "${exp_dir}/inference"
+    load_ckpt: "${train_deblur.train_dir}/last.pt"
+    experiment_index: 0
+    sigma: "${train_deblur.sigma_max}"
+    quantiles: [0.01, 0.98]
+    max_save_workers: 128
+    print_freq: 100
+    batch_size: 8
+    num_workers: 8
+    compile: true
+    enable_megacache: true
+    megacache_dir: "${exp_dir}/megacache"

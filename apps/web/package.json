@@ -1,0 +1,58 @@
+{
+  "name": "fastfib-web",
+  "private": true,
+  "version": "0.0.0",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:ui": "vite",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "build": "tsc -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.0.0",
+    "neuroglancer": "^2.41.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "react-router": "^7.18.5",
+    "uplot": "^1.6.32"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.13.0",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.62.1",
+    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.6",
+    "@types/react": "^18.3.5",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "axe-core": "^4.13.0",
+    "eslint": "^10.14.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.14.0",
+    "jsdom": "^29.1.1",
+    "prettier": "^3.9.6",
+    "typescript": "^5.5.4",
+    "typescript-eslint": "^8.72.2",
+    "vite": "^7.3.1",
+    "vitest": "^4.1.11"
+  },
+  "overrides": {
+    "ikonate": {
+      "jsdom": "$jsdom",
+      "xmldom": "npm:@xmldom/xmldom@^0.9.12"
+    },
+    "js-beautify": "^2.0.3",
+    "glob": "^14.0.4",
+    "minimatch": "^11.0.5"
+  }
+}

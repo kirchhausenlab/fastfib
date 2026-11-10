@@ -1,0 +1,22 @@
+.status,
+.source {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.source {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.plots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+@media (max-width: 960px) {
+  .plots {
+    grid-template-columns: 1fr;
+  }
+}

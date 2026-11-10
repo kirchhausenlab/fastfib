@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Build output (the web build in apps/web/dist and release archives)
+dist/
+
+# Local models (the installer and the S3 copy are the source)
+fastfib/models/
+
+# Training dashboards
+wandb/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Web
+node_modules/
+.vite/
+*.tsbuildinfo
+apps/web/playwright-report/
+apps/web/test-results/
+
+# Logs and local environment
+*.log
+.env
+.envrc
+
+# Claude Code agent worktrees
+.claude/worktrees/

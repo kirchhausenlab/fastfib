@@ -1,0 +1,55 @@
+:global(html.fastfibNeuroglancerRoot),
+:global(body.fastfibNeuroglancerBody),
+:global(body.fastfibNeuroglancerBody #root) {
+  width: 100vw;
+  height: 100vh;
+  min-width: 100vw;
+  min-height: 100vh;
+  overflow: hidden;
+  background: #000;
+}
+
+:global(body.fastfibNeuroglancerBody),
+:global(body.fastfibNeuroglancerBody #root) {
+  position: fixed;
+  inset: 0;
+}
+
+.page {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: #000;
+}
+
+.container {
+  position: absolute !important;
+  inset: 0 !important;
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  overflow: hidden;
+  background: #000;
+}
+
+.container > canvas,
+.container > :global(.neuroglancer-viewer) {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.container > :global(.neuroglancer-viewer) {
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+.error {
+  position: fixed;
+  z-index: 1000;
+  inset: 16px auto auto 16px;
+  max-width: min(720px, calc(100vw - 32px));
+}

@@ -1,0 +1,165 @@
+.viewer {
+  width: 100%;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr) 180px;
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.toolButton {
+  width: var(--control-h) !important;
+  height: var(--control-h) !important;
+}
+
+.toolButton svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.toolActive {
+  border-color: var(--color-accent) !important;
+  background: var(--color-accent-subtle) !important;
+  color: var(--color-accent-text) !important;
+}
+
+.stageColumn {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.stageHost {
+  min-height: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stage {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  touch-action: none;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  background: #090b0e;
+}
+
+.canvas,
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.canvas {
+  image-rendering: pixelated;
+}
+
+.previewSource {
+  justify-self: center;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.legend {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+}
+
+.legendEmpty {
+  min-height: 1px;
+}
+
+.legendToggle {
+  width: 100%;
+  height: auto;
+  min-height: var(--control-h);
+  white-space: normal;
+}
+
+.legendItems {
+  display: grid;
+  align-items: start;
+  gap: 10px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.legendMuted {
+  color: var(--color-text-subtle);
+  white-space: normal;
+}
+
+.swatch {
+  width: 22px;
+  height: 0;
+  border-top: 2px dashed currentColor;
+}
+
+.perPlane {
+  color: var(--bbox-per-plane);
+}
+
+.union {
+  color: var(--bbox-union);
+}
+
+.intersection {
+  color: var(--bbox-intersection);
+}
+
+@media (max-width: 1050px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .toolbar {
+    flex-direction: row;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+
+  .legendEmpty {
+    display: none;
+  }
+
+  .legend {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .legendToggle {
+    width: auto;
+  }
+
+  .legendItems {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+}

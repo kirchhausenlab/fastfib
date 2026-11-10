@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FastFIB</title>
+<meta name="description" content="How to install and run FastFIB on a Linux computer with an NVIDIA graphics card.">
+<link rel="icon" href="fastfib.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --card: #ffffff;
+    --text: #1d2330;
+    --muted: #5b6475;
+    --border: #dde1e8;
+    --accent: #2f6fb3;
+    --accent-text: #ffffff;
+    --header-bg: #1f3550;
+    --header-text: #ffffff;
+    --code-bg: #10151f;
+    --code-text: #e8edf5;
+    --ok: #237a4b;
+    --warn-bg: #fff4d6;
+    --warn-border: #e9c463;
+    --warn-text: #4a3b0b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161d;
+      --card: #1a2029;
+      --text: #e6e9ef;
+      --muted: #a3acbb;
+      --border: #2c3442;
+      --accent: #5b9be0;
+      --accent-text: #0d1117;
+      --header-bg: #0c1726;
+      --code-bg: #0b0f15;
+      --ok: #5cc28a;
+      --warn-bg: #30290f;
+      --warn-border: #6b5a1f;
+      --warn-text: #f3e2a6;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 18px/1.6 system-ui, -apple-system, "Segoe UI", Ubuntu, Roboto, sans-serif;
+  }
+  .page { max-width: 1400px; margin: 0 auto; padding: 0 32px; }
+  .site-header { background: var(--header-bg); color: var(--header-text); }
+  .site-header .page { display: flex; align-items: center; gap: 22px; padding-top: 28px; padding-bottom: 28px; }
+  .site-header img { width: 84px; height: 84px; flex: none; }
+  h1 { font-size: 3.2rem; line-height: 1; margin: 0; letter-spacing: -0.01em; }
+  main.page { padding-top: 12px; padding-bottom: 64px; }
+  h2 { font-size: 1.8rem; margin: 48px 0 16px; }
+  p { margin: 10px 0; }
+  a { color: var(--accent); }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 28px 32px;
+  }
+  ul.needs { margin: 0; padding-left: 24px; }
+  ul.needs li { margin: 4px 0; }
+  ol.steps { list-style: none; counter-reset: step; padding: 0; margin: 0; }
+  ol.steps > li {
+    counter-increment: step;
+    position: relative;
+    padding: 0 0 36px 64px;
+  }
+  ol.steps > li:last-child { padding-bottom: 0; }
+  ol.steps > li::before {
+    content: counter(step);
+    position: absolute; left: 0; top: -4px;
+    width: 44px; height: 44px; border-radius: 50%;
+    background: var(--accent); color: var(--accent-text);
+    font-weight: 700; font-size: 1.2rem; display: grid; place-items: center;
+  }
+  .step-title { font-weight: 700; font-size: 1.25rem; }
+  kbd {
+    font: 600 0.9em ui-monospace, "Ubuntu Mono", monospace;
+    background: var(--bg); border: 1px solid var(--border);
+    border-bottom-width: 2px; border-radius: 5px; padding: 1px 7px;
+    white-space: nowrap;
+  }
+  .command { display: flex; align-items: stretch; gap: 12px; margin: 14px 0 6px; }
+  .command code {
+    flex: 1; min-width: 0; cursor: text;
+    background: var(--code-bg); color: var(--code-text);
+    font: 1rem/1.5 ui-monospace, "Ubuntu Mono", monospace;
+    border-radius: 8px; padding: 14px 16px;
+    white-space: nowrap; overflow-x: auto;
+  }
+  button.copy {
+    flex: none; min-width: 130px;
+    border: 0; border-radius: 8px; cursor: pointer;
+    background: var(--accent); color: var(--accent-text);
+    font: 700 1.15rem system-ui, sans-serif; padding: 0 22px;
+  }
+  button.copy:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+  button.copy.done { background: var(--ok); }
+  .warning {
+    background: var(--warn-bg); color: var(--warn-text);
+    border: 1px solid var(--warn-border); border-left-width: 6px;
+    border-radius: 8px; padding: 12px 16px; margin: 14px 0 4px;
+  }
+  .warning strong { color: inherit; }
+  .figure { margin: 18px 0 8px; }
+  .figure svg { display: block; width: 100%; height: auto; border-radius: 10px; }
+  .figure svg.desktop { max-width: 1000px; }
+  .figure.terminal svg { max-width: 640px; }
+  .caption { color: var(--muted); font-size: 0.95rem; margin-top: 8px; }
+  code.inline {
+    font: 0.88em ui-monospace, "Ubuntu Mono", monospace;
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 4px; padding: 1px 6px; overflow-wrap: anywhere;
+  }
+  details { border-top: 1px solid var(--border); padding: 14px 0; }
+  details:last-of-type { border-bottom: 1px solid var(--border); }
+  summary { cursor: pointer; font-weight: 650; font-size: 1.08rem; }
+  footer { margin-top: 56px; color: var(--muted); font-size: 0.95rem; }
+  @media (max-width: 760px) {
+    .page { padding: 0 16px; }
+    h1 { font-size: 2.4rem; }
+    .site-header img { width: 60px; height: 60px; }
+    .card { padding: 20px 18px; }
+    .command { flex-direction: column; }
+    button.copy { padding: 12px; }
+    ol.steps > li { padding-left: 54px; }
+  }
+</style>
+</head>
+<body>
+<header class="site-header">
+  <div class="page">
+    <img src="fastfib.svg" alt="">
+    <h1>FastFIB</h1>
+  </div>
+</header>
+
+<main class="page">
+  <h2>To run FastFIB, you need</h2>
+  <div class="card">
+    <ul class="needs">
+      <li>A <strong>Linux</strong> computer (Ubuntu 20.04 or newer)</li>
+      <li>An <strong>NVIDIA graphics card</strong> in that computer, with NVIDIA driver 525 or newer</li>
+      <li>About <strong>12 GB</strong> of free disk space</li>
+      <li>An internet connection to install and update FastFIB (not to use it)</li>
+    </ul>
+  </div>
+
+  <h2 id="install">How to install FastFIB</h2>
+  <div class="card">
+    <ol class="steps">
+      <li>
+        <div class="step-title">Open a terminal</div>
+        <p>Press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> on your keyboard,
+          or search for “Terminal” in your applications menu and click it.</p>
+        <p>A terminal is a window where you type commands with your keyboard. It looks like this:</p>
+        <div class="figure terminal">
+          <svg viewBox="0 0 640 220" role="img" aria-label="Drawing of a terminal window: a dark window with a line of text ending in a blinking cursor">
+            <rect x="0" y="0" width="640" height="220" rx="10" fill="#2b2b2b"/>
+            <rect x="0" y="0" width="640" height="40" rx="10" fill="#3c3c3c"/>
+            <rect x="0" y="30" width="640" height="10" fill="#3c3c3c"/>
+            <text x="320" y="26" fill="#e0e0e0" font-family="Ubuntu, system-ui, sans-serif" font-size="15" text-anchor="middle">you@your-computer: ~</text>
+            <circle cx="612" cy="20" r="8" fill="#e95420"/>
+            <circle cx="588" cy="20" r="8" fill="#5c5c5c"/>
+            <circle cx="564" cy="20" r="8" fill="#5c5c5c"/>
+            <rect x="0" y="40" width="640" height="170" fill="#300a24"/>
+            <rect x="0" y="200" width="640" height="20" rx="10" fill="#300a24"/>
+            <text x="18" y="78" font-family="'Ubuntu Mono', ui-monospace, monospace" font-size="20">
+              <tspan fill="#8ae234">you@your-computer</tspan><tspan fill="#ffffff">:</tspan><tspan fill="#729fcf">~</tspan><tspan fill="#ffffff">$ </tspan>
+            </text>
+            <rect x="268" y="62" width="11" height="22" fill="#ffffff">
+              <animate attributeName="opacity" values="1;1;0;0" dur="1.2s" repeatCount="indefinite"/>
+            </rect>
+          </svg>
+          <div class="caption">The colours and the text before the <code class="inline">$</code> differ from computer to computer.</div>
+        </div>
+      </li>
+      <li>
+        <div class="step-title">Copy this line</div>
+        <p>Click the blue <strong>Copy</strong> button. Or click the line to select it and press
+          <kbd>Ctrl</kbd> + <kbd>C</kbd>.</p>
+        <div class="command">
+          <code id="install-command">wget -nv -O- https://github.com/kirchhausenlab/fastfib/releases/latest/download/install.sh | bash</code>
+          <button class="copy" id="copy-button" type="button">Copy</button>
+        </div>
+      </li>
+      <li>
+        <div class="step-title">Paste it into the terminal and press Enter</div>
+        <p>Click inside the terminal. Paste with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd>,
+          or right-click and choose <em>Paste</em>. Then press <kbd>Enter</kbd>.</p>
+        <div class="warning">In a terminal, plain <kbd>Ctrl</kbd> + <kbd>V</kbd> does not paste. Use
+          <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd>.</div>
+      </li>
+      <li>
+        <div class="step-title">Wait until it says “FastFIB … is installed”</div>
+        <p>This takes from 2 minutes up to about 15 minutes, depending on the computer and the network.
+          When you see that message, you can close the terminal.</p>
+        <div class="warning"><strong>Lots of text appearing in the terminal is normal</strong> and does not mean
+          something went wrong. If something does go wrong, the message says so clearly: it contains the word
+          <strong>error</strong>, or it ends with <strong>*** FastFIB could not be installed ***</strong>
+          followed by what to do.</div>
+      </li>
+    </ol>
+  </div>
+
+  <h2 id="run">How to run FastFIB</h2>
+  <div class="card">
+    <div class="warning" style="margin-top: 0">Make sure you have installed FastFIB first.
+      If you have not, follow <a href="#install">How to install FastFIB</a> above.</div>
+
+    <p>Installing adds a FastFIB icon <img src="fastfib.svg" alt="" width="24" height="24" style="vertical-align: -5px">
+      in up to three places: on the desktop, in the dock, and in the applications menu. Click it in any of them.</p>
+    <div class="figure">
+      <svg class="desktop" viewBox="0 0 960 540" role="img" aria-label="Drawing of an Ubuntu desktop: a bar of app icons on the left is the dock, with the FastFIB icon in it; the FastFIB icon also sits on the desktop; the applications button is the grid of dots at the bottom of the dock">
+        <defs>
+          <linearGradient id="wallpaper" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#4a2a63"/>
+            <stop offset="1" stop-color="#c2492b"/>
+          </linearGradient>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+            <path d="M0 0 L10 5 L0 10 z" fill="#ffd84d"/>
+          </marker>
+        </defs>
+        <rect width="960" height="540" fill="url(#wallpaper)"/>
+        <rect width="960" height="30" fill="#141414"/>
+        <text x="16" y="20" fill="#ffffff" font-family="Ubuntu, system-ui, sans-serif" font-size="14">Activities</text>
+        <text x="480" y="20" fill="#ffffff" font-family="Ubuntu, system-ui, sans-serif" font-size="14" text-anchor="middle">Tue 10:30</text>
+
+        <!-- dock -->
+        <rect x="0" y="30" width="76" height="510" fill="#1b1b1b" opacity="0.88"/>
+        <rect x="14" y="50" width="48" height="48" rx="10" fill="#e8762b"/>
+        <circle cx="38" cy="74" r="14" fill="#ffb347"/>
+        <rect x="14" y="112" width="48" height="48" rx="10" fill="#6d8fb5"/>
+        <rect x="22" y="126" width="32" height="22" rx="3" fill="#dfe8f2"/>
+        <rect x="14" y="174" width="48" height="48" rx="10" fill="#3a3a3a"/>
+        <text x="24" y="204" fill="#ffffff" font-family="'Ubuntu Mono', monospace" font-size="16">&gt;_</text>
+        <rect x="10" y="232" width="56" height="56" rx="12" fill="#ffffff" opacity="0.18"/>
+        <image href="fastfib.svg" x="14" y="236" width="48" height="48"/>
+        <g fill="#ffffff">
+          <circle cx="26" cy="490" r="3.5"/><circle cx="38" cy="490" r="3.5"/><circle cx="50" cy="490" r="3.5"/>
+          <circle cx="26" cy="502" r="3.5"/><circle cx="38" cy="502" r="3.5"/><circle cx="50" cy="502" r="3.5"/>
+          <circle cx="26" cy="514" r="3.5"/><circle cx="38" cy="514" r="3.5"/><circle cx="50" cy="514" r="3.5"/>
+        </g>
+
+        <!-- desktop icon -->
+        <image href="fastfib.svg" x="112" y="58" width="64" height="64"/>
+        <text x="144" y="142" fill="#ffffff" font-family="Ubuntu, system-ui, sans-serif" font-size="15" text-anchor="middle">FastFIB</text>
+
+        <!-- labels -->
+        <g font-family="system-ui, sans-serif" font-size="20" font-weight="700">
+          <rect x="250" y="70" width="270" height="44" rx="8" fill="#ffd84d"/>
+          <text x="385" y="99" fill="#1d2330" text-anchor="middle">FastFIB on the desktop</text>
+          <line x1="250" y1="92" x2="188" y2="92" stroke="#ffd84d" stroke-width="4" marker-end="url(#arrow)"/>
+
+          <rect x="250" y="236" width="250" height="44" rx="8" fill="#ffd84d"/>
+          <text x="375" y="265" fill="#1d2330" text-anchor="middle">FastFIB in the dock</text>
+          <line x1="250" y1="258" x2="80" y2="258" stroke="#ffd84d" stroke-width="4" marker-end="url(#arrow)"/>
+
+          <rect x="250" y="480" width="560" height="44" rx="8" fill="#ffd84d"/>
+          <text x="530" y="509" fill="#1d2330" text-anchor="middle">Applications menu: click, then type “FastFIB”</text>
+          <line x1="250" y1="502" x2="72" y2="502" stroke="#ffd84d" stroke-width="4" marker-end="url(#arrow)"/>
+        </g>
+      </svg>
+      <div class="caption">A drawing of the standard Ubuntu desktop. Your screen may look different, and some
+        desktops have no dock or no desktop icons; the applications menu always works.</div>
+    </div>
+
+    <p>The first time, your computer may say the launcher is untrusted. That is expected: choose
+      <strong>Launch Anyway</strong> or <strong>Allow Launching</strong>, as in the drawings below.</p>
+    <div class="figure">
+      <svg class="desktop" viewBox="0 0 960 330" role="img" aria-label="Two drawings. Left: a dialog titled Untrusted application launcher with the buttons Launch Anyway, Mark Executable and Cancel; Launch Anyway is highlighted. Right: the menu that opens when right-clicking the FastFIB desktop icon on Ubuntu, with Allow Launching highlighted.">
+        <g font-family="Ubuntu, system-ui, sans-serif">
+          <text x="10" y="24" font-size="20" font-weight="700" fill="currentColor">If a window like this appears</text>
+          <rect x="10" y="40" width="440" height="230" rx="10" fill="#f2f2f2" stroke="#b9b9b9"/>
+          <rect x="10" y="40" width="440" height="38" rx="10" fill="#dcdcdc"/>
+          <rect x="10" y="66" width="440" height="12" fill="#dcdcdc"/>
+          <text x="230" y="65" font-size="15" text-anchor="middle" fill="#333">Untrusted application launcher</text>
+          <circle cx="56" cy="122" r="20" fill="#f0b400"/>
+          <text x="56" y="130" font-size="24" font-weight="700" text-anchor="middle" fill="#ffffff">!</text>
+          <text x="92" y="116" font-size="16" font-weight="700" fill="#222">Untrusted application launcher</text>
+          <text x="92" y="142" font-size="14" fill="#444">The desktop file “fastfib.desktop” is not</text>
+          <text x="92" y="162" font-size="14" fill="#444">marked as trusted. Launch it anyway?</text>
+          <rect x="30" y="208" width="140" height="38" rx="6" fill="#ffffff" stroke="#9a9a9a"/>
+          <text x="100" y="232" font-size="15" text-anchor="middle" fill="#222">Launch Anyway</text>
+          <rect x="182" y="208" width="140" height="38" rx="6" fill="#ffffff" stroke="#9a9a9a"/>
+          <text x="252" y="232" font-size="15" text-anchor="middle" fill="#222">Mark Executable</text>
+          <rect x="334" y="208" width="96" height="38" rx="6" fill="#ffffff" stroke="#9a9a9a"/>
+          <text x="382" y="232" font-size="15" text-anchor="middle" fill="#222">Cancel</text>
+          <rect x="24" y="202" width="152" height="50" rx="9" fill="none" stroke="#e0a800" stroke-width="5"/>
+          <rect x="10" y="284" width="300" height="38" rx="8" fill="#ffd84d"/>
+          <text x="160" y="309" font-size="16" font-weight="700" text-anchor="middle" fill="#1d2330">Click “Launch Anyway”</text>
+
+          <text x="510" y="24" font-size="20" font-weight="700" fill="currentColor">On Ubuntu, the icon’s right-click menu</text>
+          <rect x="510" y="40" width="440" height="230" rx="10" fill="#5a3555"/>
+          <image href="fastfib.svg" x="540" y="62" width="64" height="64"/>
+          <text x="572" y="146" font-size="14" text-anchor="middle" fill="#ffffff">FastFIB</text>
+          <rect x="650" y="56" width="270" height="200" rx="8" fill="#ffffff" stroke="#b9b9b9"/>
+          <text x="668" y="86" font-size="15" fill="#222">Open</text>
+          <rect x="658" y="98" width="254" height="34" rx="5" fill="#fff4d6" stroke="#e0a800" stroke-width="4"/>
+          <text x="668" y="121" font-size="15" font-weight="700" fill="#222">Allow Launching</text>
+          <line x1="660" y1="142" x2="910" y2="142" stroke="#e1e1e1"/>
+          <text x="668" y="166" font-size="15" fill="#222">Cut</text>
+          <text x="668" y="192" font-size="15" fill="#222">Copy</text>
+          <text x="668" y="218" font-size="15" fill="#222">Rename…</text>
+          <text x="668" y="244" font-size="15" fill="#222">Move to Trash</text>
+          <rect x="510" y="284" width="440" height="38" rx="8" fill="#ffd84d"/>
+          <text x="730" y="309" font-size="16" font-weight="700" text-anchor="middle" fill="#1d2330">Right-click the icon, click “Allow Launching”</text>
+        </g>
+      </svg>
+      <div class="caption">Drawings, not exact copies: the wording and look depend on your desktop. After this
+        first time, a click on the icon starts FastFIB directly.</div>
+    </div>
+    <p>A small terminal window opens, and FastFIB appears in your web browser.
+      <strong>Keep that small window open</strong> while you work: closing it stops FastFIB and any running jobs.</p>
+  </div>
+
+  <h2>Updates</h2>
+  <p>When a new version is available, FastFIB asks when it starts. Press <kbd>Enter</kbd> to update.</p>
+
+  <h2>Problems?</h2>
+  <details>
+    <summary>It does not work on my Mac, Windows computer, tablet or phone</summary>
+    <p>FastFIB only runs on Linux computers with an NVIDIA graphics card. It cannot be installed on a Mac,
+      on Windows, or on a tablet or phone. Install it on a Linux computer with an NVIDIA graphics card.</p>
+  </details>
+  <details>
+    <summary>The installer stopped with a message in stars (***)</summary>
+    <p>The message says what is wrong, for example that no NVIDIA driver was found or that there is not
+      enough disk space. If it says to restart the computer, do that and paste the line again.</p>
+  </details>
+  <details>
+    <summary>Nothing happens when I click the icon</summary>
+    <p>Open a terminal, paste <code class="inline">~/.local/share/fastfib/bin/fastfib</code>, and press <kbd>Enter</kbd>.
+      If that does not work either, send the developers the file
+      <code class="inline">~/.local/share/fastfib/logs/launcher.log</code>.</p>
+  </details>
+  <details>
+    <summary>The browser did not open</summary>
+    <p>The small FastFIB window shows an address starting with <code class="inline">http://127.0.0.1</code>.
+      Copy it into your web browser.</p>
+  </details>
+  <details>
+    <summary>Installing takes very long</summary>
+    <p>If your home folder is on a network drive, installing writes about 8.5 GB over the network and can take
+      15 minutes or more. Let it finish.</p>
+  </details>
+  <details>
+    <summary>How do I remove FastFIB?</summary>
+    <p>Close FastFIB, open a terminal, paste <code class="inline">~/.local/share/fastfib/bin/fastfib uninstall</code>,
+      and press <kbd>Enter</kbd>. Your images and results are not touched.</p>
+  </details>
+
+  <footer>
+    FastFIB is developed by the <a href="https://github.com/kirchhausenlab">Kirchhausen lab</a>.
+    Source code and releases: <a href="https://github.com/kirchhausenlab/fastfib">github.com/kirchhausenlab/fastfib</a>.
+  </footer>
+</main>
+<script>
+  const button = document.getElementById("copy-button");
+  const command = document.getElementById("install-command");
+
+  function selectCommand() {
+    const range = document.createRange();
+    range.selectNodeContents(command);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  command.addEventListener("click", selectCommand);
+
+  button.addEventListener("click", async () => {
+    const text = command.textContent.trim();
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      selectCommand();
+      document.execCommand("copy");
+    }
+    button.textContent = "Copied!";
+    button.classList.add("done");
+    setTimeout(() => {
+      button.textContent = "Copy";
+      button.classList.remove("done");
+    }, 2500);
+  });
+</script>
+</body>
+</html>

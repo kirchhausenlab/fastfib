@@ -1,0 +1,574 @@
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.rootControl {
+  min-width: min(620px, 100%);
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.rootLabel,
+.sectionTitle {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 650;
+}
+
+.rootLabel {
+  white-space: nowrap;
+}
+
+.rootPath {
+  min-width: 160px;
+  max-width: 620px;
+  flex: 1;
+}
+
+.panel {
+  width: 100%;
+}
+
+.section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* One line between sections; the Advanced options disclosure draws its own. */
+.section + .section {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.advancedGrid {
+  display: grid;
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.datasetRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.nameField {
+  flex: 1 1 200px;
+  max-width: 300px;
+}
+
+.voxelField {
+  flex: 0 0 104px;
+}
+
+.advancedGrid {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+
+.layerHeader,
+.detailActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.layerList {
+  display: grid;
+  overflow: visible;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+
+.layerRow {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(120px, 0.5fr) auto minmax(220px, 1.5fr) auto auto;
+  align-items: end;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+}
+
+.layerRow:first-child {
+  border-top: 0;
+  border-radius: calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px) 0 0;
+}
+
+.layerRow:last-child {
+  border-radius: 0 0 calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px);
+}
+
+.layerRow:only-child {
+  border-radius: calc(var(--radius-control) - 1px);
+}
+
+.chooseButton {
+  align-self: end;
+}
+
+.path {
+  min-height: var(--control-h);
+}
+
+.layerActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.libraryToolbar {
+  display: flex;
+  align-items: end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.searchField {
+  width: min(420px, 100%);
+}
+
+.sortControls {
+  display: flex;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.hashtagFilter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.hashtagFilterLabel {
+  margin-right: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 650;
+}
+
+.hashtagToggle[aria-pressed="true"],
+.hashtagToggle[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.hashtagToggle[aria-pressed="true"] .hashtagCount {
+  color: inherit;
+}
+
+.voxelToggle,
+.voxelTag {
+  font-family: var(--font-mono);
+}
+
+.hashtagCount {
+  margin-left: 6px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Library: the dataset list on the left, the chosen dataset on the right. */
+.libraryLayout {
+  display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  min-height: 420px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+
+.datasetList {
+  max-height: 720px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+}
+
+.datasetList li + li {
+  border-top: 1px solid var(--color-border);
+}
+
+.datasetButton {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-left: 3px solid transparent;
+  color: var(--color-text);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.datasetButton:hover {
+  background: var(--color-surface-hover);
+}
+
+.datasetButton:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.datasetButton[aria-current="true"] {
+  border-left-color: var(--color-accent);
+  background: var(--color-accent-subtle);
+}
+
+.datasetButtonName {
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-md);
+  font-weight: 650;
+}
+
+.datasetButtonDate {
+  color: var(--color-text-muted);
+  font: var(--font-size-xs)/1.4 var(--font-mono);
+  white-space: nowrap;
+}
+
+.datasetButtonStatus {
+  grid-column: 1 / -1;
+}
+
+.datasetDetail {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  background: var(--color-surface);
+}
+
+/* Title, description and hashtags, with the layer previews on the right. */
+.detailIntro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px;
+  align-items: start;
+  gap: var(--space-5);
+}
+
+.detailSummary {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-4);
+}
+
+.coverColumn {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+
+/* White around the whole image, matching the white no-data mask inside the previews. */
+.cover[data-mode="full"] {
+  background: #ffffff;
+}
+
+a.cover:hover {
+  border-color: var(--color-accent);
+}
+
+a.cover:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cover[data-mode="full"] img {
+  object-fit: contain;
+}
+
+/* Single-character icons (✎ ‹ ›) read too small at body size. */
+.glyph {
+  font-size: var(--font-size-lg);
+  line-height: 1;
+}
+
+.coverControls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+}
+
+/* The name of the previewed layer, readable on dark data and on the white Full background. */
+.coverLabel {
+  position: absolute;
+  left: var(--space-1);
+  bottom: var(--space-1);
+  max-width: calc(100% - 2 * var(--space-1));
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: var(--radius-control);
+  background: rgb(0 0 0 / 60%);
+  color: #ffffff;
+  font: var(--font-size-xs)/1.5 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.coverEmpty {
+  background: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.detailHeader {
+  display: grid;
+  gap: 2px;
+}
+
+.detailTitleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.detailSubtitle {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.detailTitle {
+  margin: 0;
+  font-size: var(--font-size-xl);
+  font-weight: 650;
+  line-height: var(--line-height-tight);
+  overflow-wrap: anywhere;
+}
+
+.detailDescription {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.subheadingRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.detailPlaceholder {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-style: italic;
+}
+
+.subheading {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  font-weight: 650;
+}
+
+.volumeGroups {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.volumeGroup {
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+}
+
+/* Drawn as the group's header bar rather than set into the border. */
+.volumeGroupLegend {
+  float: left;
+  width: 100%;
+  margin-bottom: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  background: var(--color-surface-subtle);
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+}
+
+.volumeGroupLegend + * {
+  clear: both;
+}
+
+.volumeOption {
+  display: flex;
+  padding: var(--space-1) var(--space-3);
+}
+
+.detailActions {
+  justify-content: flex-end;
+}
+
+.descriptionMarkdown {
+  min-width: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.descriptionMarkdown > :first-child {
+  margin-top: 0;
+}
+
+.descriptionMarkdown > :last-child {
+  margin-bottom: 0;
+}
+
+.descriptionMarkdown p,
+.descriptionMarkdown ul,
+.descriptionMarkdown ol,
+.descriptionMarkdown blockquote,
+.descriptionMarkdown pre {
+  margin: 6px 0;
+}
+
+.descriptionMarkdown ul,
+.descriptionMarkdown ol {
+  padding-left: var(--space-5);
+}
+
+.descriptionMarkdown blockquote {
+  margin-inline: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--color-border-strong);
+  color: var(--color-text-muted);
+}
+
+.descriptionMarkdown code {
+  border-radius: 3px;
+  background: var(--color-surface-inset);
+  padding: 1px 4px;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.descriptionMarkdown pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-inset);
+}
+
+.descriptionMarkdown pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.descriptionMarkdown img {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+}
+
+.hashtagChips {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Hashtags keep their case; the shared badge capitalizes status words. */
+.hashtagChips span {
+  text-transform: none;
+}
+
+.metadataEditor {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* Four lines by default instead of the shared textarea minimum; it still resizes. */
+textarea.convertDescription {
+  min-height: 0;
+}
+
+.descriptionTextarea {
+  min-height: 180px;
+}
+
+.characterCount {
+  justify-self: end;
+  color: var(--color-text-muted);
+  font: var(--font-size-xs)/1.4 var(--font-mono);
+}
+
+@media (max-width: 1050px) {
+  .layerRow {
+    grid-template-columns: minmax(0, 1fr) minmax(120px, 180px);
+  }
+
+  .chooseButton,
+  .path,
+  .layerActions {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .rootControl {
+    min-width: 100%;
+  }
+
+  .layerRow,
+  .libraryLayout,
+  .detailIntro {
+    grid-template-columns: 1fr;
+  }
+
+  .datasetList {
+    max-height: 240px;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .coverColumn,
+  .coverEmpty {
+    width: 100%;
+    max-width: 220px;
+  }
+}

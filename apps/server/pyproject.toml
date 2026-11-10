@@ -1,0 +1,39 @@
+[project]
+name = "fastfib-server"
+# A FastFIB release is versioned by its tag (the VERSION file of a release; see fastfib.__version__).
+# These packages are not published on their own, so this number stays fixed.
+version = "0.0.0"
+description = "FastFIB infrastructure server (FastAPI API + serves web UI)"
+license = "MIT"
+authors = [{ name = "Kirchhausen Lab" }]
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  # tifffile needs imagecodecs to read and write LZW- and otherwise compressed TIFFs.
+  "imagecodecs>=2024.1.1",
+  "numpy>=2.0",
+  "omegaconf>=2.3.0",
+  "pydantic>=2.7",
+  "scipy>=1.14.0",
+  "tifffile>=2024.0.0",
+  "uvicorn[standard]>=0.30",
+  "zarr>=3",
+]
+
+[project.urls]
+Homepage = "https://kirchhausenlab.github.io/fastfib/"
+Repository = "https://github.com/kirchhausenlab/fastfib"
+
+[project.scripts]
+fastfib-server = "fastfib_server.cli:main"
+fastfib-validate-datasets = "fastfib_server.validate_datasets:main"
+fastfib-bbox-analysis = "fastfib_server.bbox_analysis:main"
+fastfib-neuroglancer-convert = "fastfib_server.neuroglancer.convert:main"
+fastfib-neuroglancer-covers = "fastfib_server.neuroglancer.covers:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["fastfib_server", "fastfib_server.neuroglancer"]

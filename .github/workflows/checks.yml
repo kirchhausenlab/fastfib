@@ -1,0 +1,66 @@
+name: Checks
+
+# The Python, web and analysis checks of the README (#checks) and the web README (#checks), on a
+# machine without a GPU: tests that need CUDA skip themselves, so the alignment tests are also run
+# on a GPU machine before a release (README, #checks). The release workflow runs these first.
+on:
+  # Branches only: a tag runs these through the release workflow.
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      # The root lock, as a release installs it, plus the dev group (pytest, httpx, ruff).
+      - run: uv sync --frozen
+      - run: .venv/bin/ruff check .
+      - run: .venv/bin/ruff format --check .
+      - run: .venv/bin/python -m pytest fastfib/tests apps/server/tests -rs
+
+  # The analysis tools are standalone: each folder is tested in an environment of its own requirements.
+  analysis:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        folder: [edge_transition, edge_transition_3d]
+    defaults:
+      run:
+        working-directory: analysis/${{ matrix.folder }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv venv .venv
+      - run: uv pip install --python .venv/bin/python -r requirements.txt
+      - run: .venv/bin/python -m unittest
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm --prefix apps/web ci
+      - run: npm --prefix apps/web run typecheck
+      - run: npm --prefix apps/web run lint
+      - run: npm --prefix apps/web run test
+      - run: npm --prefix apps/web run format:check
+      # The browser suite runs against Vite with API fixtures: no backend, GPU or data.
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      - run: npm --prefix apps/web run test:e2e

@@ -1,0 +1,49 @@
+.shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: var(--header-h) minmax(0, 1fr);
+  background: var(--color-page);
+}
+
+.body {
+  min-height: calc(100vh - var(--header-h));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.bodyActivityOpen {
+  grid-template-columns: minmax(0, 1fr) var(--activity-w);
+}
+
+.main {
+  min-width: 0;
+  display: grid;
+  align-items: start;
+  padding: var(--space-5);
+  background: var(--color-canvas);
+}
+
+.backdrop {
+  display: none;
+}
+
+@media (max-width: 1100px) {
+  .bodyActivityOpen {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .backdrop {
+    position: fixed;
+    inset: var(--header-h) 0 0;
+    z-index: 39;
+    display: block;
+    border: 0;
+    background: var(--color-overlay);
+  }
+}
+
+@media (max-width: 720px) {
+  .main {
+    padding: var(--space-3);
+  }
+}

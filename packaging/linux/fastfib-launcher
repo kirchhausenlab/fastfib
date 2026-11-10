@@ -1,0 +1,464 @@
+#!/usr/bin/env bash
+# Start FastFIB from the desktop icon: offer updates, start the server on this
+# computer only, open the browser, and stop everything when the window closes.
+#
+#   fastfib             start FastFIB (or open the browser if it is already running)
+#   fastfib update      install the latest version now
+#   fastfib uninstall   remove FastFIB from this computer
+#   fastfib version     print the installed version
+#
+# Run through the wrapper that install.sh writes, which sets FASTFIB_HOME.
+# The whole script is inside main() so updating or uninstalling cannot change
+# the file under a running bash.
+
+main() {
+set -euo pipefail
+
+RELEASES_URL="${FASTFIB_RELEASES_URL:-https://github.com/kirchhausenlab/fastfib/releases}"
+: "${FASTFIB_HOME:?Start FastFIB through its icon or the 'fastfib' command.}"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+RELEASE_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd -P)"
+VERSION="$(cat "$RELEASE_DIR/VERSION")"
+PY="$RELEASE_DIR/.venv/bin/python"
+STATE_DIR="$FASTFIB_HOME/state"
+LOG_DIR="$FASTFIB_HOME/logs"
+URL_FILE="$STATE_DIR/url"
+# The Neuroglancer library: FASTFIB_NEUROGLANCER_ROOT when set; otherwise the Kirchhausen lab's shared
+# library on a machine that has it, and the user's own folder elsewhere (the server's rule, in
+# apps/server/fastfib_server/neuroglancer/manifest.py).
+LAB_LIBRARY_DIR="/nfs/scratch2/shared/neuroglancer/datasets"
+if [ -n "${FASTFIB_NEUROGLANCER_ROOT:-}" ]; then
+    LIBRARY_DIR="$FASTFIB_NEUROGLANCER_ROOT"
+elif [ -d "$LAB_LIBRARY_DIR" ]; then
+    LIBRARY_DIR="$LAB_LIBRARY_DIR"
+else
+    LIBRARY_DIR="$HOME/FastFIB/neuroglancer"
+fi
+
+BUSY_FILE="$STATE_DIR/busy"
+PORT_FILE="$STATE_DIR/port"
+
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
+mkdir -p "$STATE_DIR" "$LOG_DIR"
+# The state and the logs are this user's alone: the address FastFIB is opened with carries its access key.
+chmod -R go-rwx "$STATE_DIR" "$LOG_DIR" 2> /dev/null || true
+
+say() { printf '%s\n' "$*"; }
+pause() {
+    if [ -t 0 ]; then
+        read -r -p "Press Enter to close this window. " _ || true
+    fi
+}
+fail() {  # show the problem and keep the window open long enough to read it
+    printf '\n*** %s ***\n\n' "$*" >&2
+    pause
+    FAILED_CLEANLY=1
+    exit 1
+}
+FAILED_CLEANLY=""
+on_exit() {  # an unexpected error must not close the window without a word
+    local status=$?
+    if [ "$status" != 0 ] && [ -z "$FAILED_CLEANLY" ] && [ -t 0 ]; then
+        printf '\n*** FastFIB stopped because of an unexpected problem (exit status %s). ***\n' "$status" >&2
+        printf 'Send the messages above and %s to the FastFIB developers.\n\n' "$LOG_DIR" >&2
+        pause
+    fi
+}
+trap on_exit EXIT
+
+remove_old_releases() {  # only the current release is kept; nothing else may be running from the others
+    [ "$(readlink -f "$FASTFIB_HOME/current")" = "$RELEASE_DIR" ] || return 0
+    local old
+    for old in "$FASTFIB_HOME"/releases/*; do
+        [ "$old" = "$RELEASE_DIR" ] || rm -rf "$old" 2> /dev/null || true
+    done
+}
+
+download_text() {
+    if command -v curl > /dev/null; then
+        curl -fsSL --max-time 10 "$1"
+    elif command -v wget > /dev/null; then
+        wget -qO- --timeout=10 --tries=1 "$1"
+    else
+        return 1
+    fi
+}
+
+has_display() { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
+
+open_browser() {
+    if command -v xdg-open > /dev/null && has_display; then
+        xdg-open "$1" > /dev/null 2>&1 &
+    fi
+}
+
+log_launch() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG_DIR/launcher.log"; }
+
+show_error_window() {  # for problems found before any terminal window exists
+    log_launch "error: $1"
+    if command -v zenity > /dev/null; then
+        zenity --error --title=FastFIB --text="$1" > /dev/null 2>&1
+    elif command -v kdialog > /dev/null; then
+        kdialog --title FastFIB --error "$1" > /dev/null 2>&1
+    elif command -v xmessage > /dev/null; then
+        xmessage -center "FastFIB: $1" > /dev/null 2>&1
+    elif command -v notify-send > /dev/null; then
+        notify-send FastFIB "$1"
+    fi
+}
+
+# ------------------------------------------------------------- terminal window
+# The icon starts this script without a window; desktops differ in how (and whether)
+# they open a terminal for a launcher, so the script opens its own.
+terminal_candidates() {  # the desktop's own terminal first, then common ones
+    case "${XDG_CURRENT_DESKTOP:-}" in
+        *GNOME* | *Unity*) echo gnome-terminal ptyxis ;;
+        *KDE*) echo konsole ;;
+        *XFCE*) echo xfce4-terminal ;;
+        *MATE*) echo mate-terminal ;;
+    esac
+    echo gnome-terminal ptyxis xfce4-terminal konsole mate-terminal xterm x-terminal-emulator
+}
+
+start_terminal() {  # start_terminal NAME COMMAND...: open a new window running COMMAND
+    local name="$1"
+    shift
+    case "$name" in
+        # Without --disable-server these hand the window to an already running
+        # terminal, which on remote desktops can be on another screen.
+        xfce4-terminal) xfce4-terminal --disable-server --title=FastFIB -x "$@" ;;
+        mate-terminal) mate-terminal --disable-factory --title=FastFIB -x "$@" ;;
+        gnome-terminal) gnome-terminal --title=FastFIB -- "$@" ;;
+        ptyxis) ptyxis --new-window -- "$@" ;;
+        konsole) konsole --separate -e "$@" ;;
+        xterm) xterm -T FastFIB -e "$@" ;;
+        x-terminal-emulator) x-terminal-emulator -e "$@" ;;
+    esac
+}
+
+run_in_terminal() {  # re-run 'fastfib' in a new terminal window, trying each terminal in turn
+    local launch_id name tried=" " pid status marker _
+    launch_id="$$-$(date +%s)"
+    marker="$STATE_DIR/terminal.$launch_id"
+    for name in $(terminal_candidates); do
+        case "$tried" in *" $name "*) continue ;; esac
+        tried="$tried$name "
+        command -v "$name" > /dev/null || continue
+        log_launch "opening a terminal window with $name"
+        start_terminal "$name" env FASTFIB_IN_TERMINAL=1 FASTFIB_LAUNCH_ID="$launch_id" \
+            "$FASTFIB_HOME/bin/fastfib" >> "$LOG_DIR/launcher.log" 2>&1 < /dev/null &
+        pid=$!
+        status=""
+        for _ in $(seq 1 30); do
+            if [ -e "$marker" ]; then
+                rm -f "$marker"
+                return 0
+            fi
+            # Some terminals hand the window to a server and exit 0 at once; an
+            # error exit means this one cannot be used.
+            if [ -z "$status" ] && ! kill -0 "$pid" 2> /dev/null; then
+                status=0
+                wait "$pid" || status=$?
+                [ "$status" = 0 ] || break
+            fi
+            sleep 0.5
+        done
+        log_launch "$name did not open a FastFIB window (exit status: ${status:-still running})"
+    done
+    show_error_window "FastFIB could not open a terminal window on this desktop.
+Open a terminal and type:  $FASTFIB_HOME/bin/fastfib
+Details: $LOG_DIR/launcher.log"
+    return 1
+}
+
+# ------------------------------------------------------------- updates
+install_version() {  # run the installer of release $1; it switches 'current' only on success
+    local installer
+    installer="$(mktemp "$STATE_DIR/install.XXXXXX.sh")"
+    if ! download_text "$RELEASES_URL/download/$1/install.sh" > "$installer"; then
+        rm -f "$installer"
+        return 1
+    fi
+    local status=0
+    FASTFIB_HOME="$FASTFIB_HOME" FASTFIB_VERSION="$1" FASTFIB_RELEASES_URL="$RELEASES_URL" bash "$installer" || status=$?
+    rm -f "$installer"
+    return "$status"
+}
+
+latest_version() {
+    local latest
+    latest="$(download_text "$RELEASES_URL/latest/download/VERSION" 2> /dev/null | tr -d '[:space:]')" || return 1
+    # The version names a folder that is created and deleted: only "v", digits and dots are accepted.
+    [[ "$latest" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || return 1
+    printf '%s' "$latest"
+}
+
+offer_update() {  # at startup: a missing network or a declined update keeps the current version
+    local latest answer=""
+    latest="$(latest_version)" || return 0
+    [ "$latest" != "$VERSION" ] || return 0
+    say ""
+    say "A new FastFIB version is available: $latest (this computer has $VERSION)."
+    if ! read -r -t 60 -p "Update now? This can take several minutes. [Y/n] " answer; then
+        say ""
+        say "No answer; starting the current version."
+        return 0
+    fi
+    case "$answer" in
+        [nN]*) return 0 ;;
+    esac
+    printf 'updated' > "$BUSY_FILE"
+    if install_version "$latest"; then
+        rm -f "$BUSY_FILE"
+        say ""
+        say "Update finished. Starting FastFIB $latest..."
+        FASTFIB_SKIP_UPDATE=1 exec "$FASTFIB_HOME/bin/fastfib"
+    fi
+    rm -f "$BUSY_FILE"
+    say ""
+    say "The update did not finish (see the messages above). Starting FastFIB $VERSION instead."
+}
+
+cmd_update() {
+    local latest
+    latest="$(latest_version)" || fail "Cannot reach GitHub to check for updates. Check the internet connection."
+    if [ "$latest" = "$VERSION" ]; then
+        say "FastFIB $VERSION is the latest version."
+        return 0
+    fi
+    exec 9> "$STATE_DIR/launcher.lock"
+    flock -n 9 || fail "FastFIB is running. Close its window first, then update."
+    printf 'updated' > "$BUSY_FILE"
+    install_version "$latest" || {
+        rm -f "$BUSY_FILE"
+        fail "The update did not finish (see the messages above). FastFIB $VERSION is still installed."
+    }
+    rm -f "$BUSY_FILE"
+}
+
+# ------------------------------------------------------------- uninstall
+cmd_uninstall() {
+    local answer="" desktop_dir favorites
+    exec 9> "$STATE_DIR/launcher.lock"
+    flock -n 9 || fail "FastFIB is running. Close its window first, then uninstall."
+    [ -d "$FASTFIB_HOME/releases" ] && [ -f "$FASTFIB_HOME/bin/fastfib" ] \
+        || fail "$FASTFIB_HOME does not look like a FastFIB install folder; nothing was removed."
+
+    printf 'removed' > "$BUSY_FILE"
+    say "This removes FastFIB from this computer ($FASTFIB_HOME)."
+    say "Your images, results and $LIBRARY_DIR are kept."
+    read -r -p "Type 'yes' to remove FastFIB: " answer || true
+    [ "$answer" = "yes" ] || { rm -f "$BUSY_FILE"; say "Nothing was removed."; return 0; }
+
+    rm -f "$DATA_HOME/applications/fastfib.desktop" "$DATA_HOME/icons/hicolor/scalable/apps/fastfib.svg"
+    desktop_dir="$(xdg-user-dir DESKTOP 2> /dev/null || true)"
+    [ -z "$desktop_dir" ] || rm -f "$desktop_dir/fastfib.desktop"
+    if [ "$(readlink "$HOME/.local/bin/fastfib" 2> /dev/null)" = "$FASTFIB_HOME/bin/fastfib" ]; then
+        rm -f "$HOME/.local/bin/fastfib"
+    fi
+    if command -v gsettings > /dev/null && gsettings list-schemas 2> /dev/null | grep -qx org.gnome.shell; then
+        favorites="$(gsettings get org.gnome.shell favorite-apps 2> /dev/null || true)"
+        case "$favorites" in
+            *"'fastfib.desktop'"*)
+                favorites="$(printf '%s' "$favorites" | sed -e "s/, 'fastfib.desktop'//" -e "s/'fastfib.desktop', //" -e "s/'fastfib.desktop'//")"
+                gsettings set org.gnome.shell favorite-apps "$favorites" || true
+                ;;
+        esac
+    fi
+    rm -rf "$FASTFIB_HOME"
+    say "FastFIB was removed."
+}
+
+# ------------------------------------------------------------- run
+show_running() {  # another window owns the running FastFIB: just show it again
+    local _
+    for _ in $(seq 1 120); do
+        # The other window is not running FastFIB but updating or removing it.
+        if [ -s "$BUSY_FILE" ]; then
+            fail "FastFIB is being $(cat "$BUSY_FILE") in another window. Wait for that to finish, then start FastFIB again."
+        fi
+        if [ -s "$URL_FILE" ]; then
+            open_browser "$(cat "$URL_FILE")"
+            say "FastFIB is already running in another window. It was opened in your browser:"
+            say "  $(cat "$URL_FILE")"
+            sleep 5
+            return 0
+        fi
+        sleep 1
+    done
+    fail "FastFIB is starting in another window but did not finish starting. Close that window and try again."
+}
+
+choose_port() {  # the port of the previous start when it is free, otherwise a free one, which is remembered
+    # The browser keeps a site's settings (FastFIB's folder bookmarks and theme) per address, port
+    # included: starting on the same port keeps them from one start to the next.
+    "$PY" - "$PORT_FILE" << 'PY'
+import socket
+import sys
+
+path = sys.argv[1]
+
+
+def bindable(port):
+    """The bound port (the system's choice for 0), or None when another program listens on it."""
+    with socket.socket() as probe:
+        # As the server binds: a port just released by the previous FastFIB counts as free.
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return None
+        return probe.getsockname()[1]
+
+
+try:
+    saved = int(open(path, encoding="utf-8").read().strip())
+except (OSError, ValueError):
+    saved = None
+port = bindable(saved) if saved is not None and 1024 <= saved <= 65535 else None
+if port is None:
+    port = bindable(0)
+if port is None:
+    sys.exit("No free network port on this computer.")
+if port != saved:
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(f"{port}\n")
+print(port)
+PY
+}
+
+cmd_run() {
+    exec 9> "$STATE_DIR/launcher.lock"
+    if ! flock -n 9; then
+        show_running
+        return 0
+    fi
+    if [ -z "${FASTFIB_IN_TERMINAL:-}" ] && ! [ -t 1 ] && has_display; then
+        log_launch "started without a terminal (from the icon)"
+        exec 9>&-
+        run_in_terminal
+        return
+    fi
+    # Tell the launcher that opened this window that it did; it removes the marker. The id is then
+    # dropped, so that a restart after an update does not write a marker nobody waits for.
+    [ -z "${FASTFIB_LAUNCH_ID:-}" ] || : > "$STATE_DIR/terminal.$FASTFIB_LAUNCH_ID"
+    unset FASTFIB_LAUNCH_ID
+    find "$STATE_DIR" -name 'terminal.*' -mmin +10 -delete 2> /dev/null || true
+    # This window owns FastFIB now: a note left by an interrupted update or uninstall is stale.
+    rm -f "$URL_FILE" "$BUSY_FILE"
+    remove_old_releases
+
+    [ -n "${FASTFIB_SKIP_UPDATE:-}" ] || offer_update
+
+    say ""
+    say "Starting FastFIB $VERSION..."
+    local token port log server_pid url
+    token="$("$PY" -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    port="$(choose_port)"
+    log="$LOG_DIR/fastfib-$(date +%Y%m%d-%H%M%S).log"
+    find "$LOG_DIR" -name 'fastfib-*.log' -mtime +30 -delete 2> /dev/null || true
+    # Created private before the server writes to it (the server's own files keep the user's umask).
+    (umask 077 && : > "$log")
+    mkdir -p "$LIBRARY_DIR"
+
+    # Closing the window hangs up everything in it. The server ignores that and
+    # is stopped by stop_server instead, so it can stop its running jobs too.
+    trap '' HUP
+    FASTFIB_ACCESS_TOKEN="$token" \
+        FASTFIB_FS_ROOTS="/" \
+        FASTFIB_NEUROGLANCER_ROOT="$LIBRARY_DIR" \
+        "$PY" -m fastfib_server --host 127.0.0.1 --port "$port" \
+        >> "$log" 2>&1 < /dev/null &
+    server_pid=$!
+
+    stop_server() {
+        trap '' HUP INT TERM
+        rm -f "$URL_FILE"
+        {
+            say ""
+            say "Stopping FastFIB..."
+        } 2> /dev/null || true
+        kill -TERM "$server_pid" 2> /dev/null || true
+        local _
+        for _ in $(seq 1 30); do
+            kill -0 "$server_pid" 2> /dev/null || exit 0
+            sleep 1
+        done
+        echo "FastFIB did not stop within 30 s and was killed; running jobs may still be running." >> "$log"
+        kill -KILL "$server_pid" 2> /dev/null || true
+        exit 0
+    }
+    trap stop_server HUP INT TERM
+
+    if ! "$PY" - "$port" "$server_pid" << 'PY'
+import os
+import sys
+import time
+import urllib.request
+
+port, pid = sys.argv[1], int(sys.argv[2])
+deadline = time.monotonic() + 180
+while time.monotonic() < deadline:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        sys.exit(1)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as resp:
+            if resp.status == 200:
+                sys.exit(0)
+    except OSError:
+        pass
+    time.sleep(0.5)
+sys.exit(1)
+PY
+    then
+        kill -TERM "$server_pid" 2> /dev/null || true
+        say ""
+        say "FastFIB could not start. Its last messages were:"
+        tail -n 30 "$log"
+        fail "FastFIB could not start. Full log: $log"
+    fi
+
+    url="http://127.0.0.1:$port/?token=$token"
+    printf '%s\n' "$url" > "$URL_FILE"
+    chmod 600 "$URL_FILE"
+    open_browser "$url"
+
+    say ""
+    say "=================================================================="
+    say "  FastFIB $VERSION is running."
+    say ""
+    say "  Your web browser should open FastFIB now. If it does not,"
+    say "  copy this address into the browser:"
+    say ""
+    say "    $url"
+    say ""
+    say "  Keep this window open while you use FastFIB."
+    say "  Closing this window stops FastFIB and any running jobs."
+    say "=================================================================="
+
+    while kill -0 "$server_pid" 2> /dev/null; do
+        wait "$server_pid" || true
+    done
+    trap - HUP INT TERM
+    rm -f "$URL_FILE"
+    say ""
+    say "FastFIB stopped unexpectedly. Its last messages were:"
+    tail -n 30 "$log"
+    fail "FastFIB stopped unexpectedly. Full log: $log"
+}
+
+case "${1:-run}" in
+    run) cmd_run ;;
+    update) cmd_update ;;
+    uninstall) cmd_uninstall ;;
+    version) say "$VERSION" ;;
+    *)
+        say "Usage: fastfib [update|uninstall|version]"
+        exit 2
+        ;;
+esac
+}
+
+main "$@"

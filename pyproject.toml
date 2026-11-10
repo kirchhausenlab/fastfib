@@ -1,0 +1,57 @@
+[project]
+name = "fastfib-monorepo"
+# A FastFIB release is versioned by its tag (the VERSION file of a release; see fastfib.__version__).
+# These packages are not published on their own, so this number stays fixed.
+version = "0.0.0"
+description = "Meta environment for the FastFIB monorepo"
+license = "MIT"
+authors = [{ name = "Kirchhausen Lab" }]
+requires-python = ">=3.11"
+dependencies = [
+    "fastfib",
+    "fastfib-server",
+]
+
+[project.urls]
+Homepage = "https://kirchhausenlab.github.io/fastfib/"
+Repository = "https://github.com/kirchhausenlab/fastfib"
+
+[project.optional-dependencies]
+wandb = ["fastfib[wandb]"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.27",
+    "pytest>=8.0",
+    "ruff>=0.14",
+]
+
+# Ruff lints and formats all Python in the repository (see README, Checks).
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+# Mistakes rather than style: pyflakes, and the pycodestyle rules for imports, statements and syntax.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.uv]
+package = false
+# FastFIB runs on Linux with an NVIDIA GPU.
+environments = ["sys_platform == 'linux'"]
+
+# torch comes from PyTorch's CUDA 12.9 build, which runs on NVIDIA drivers 525 and
+# newer; the default torch on PyPI is built for CUDA 13 and needs driver 580.
+[[tool.uv.index]]
+name = "pytorch-cu129"
+url = "https://download.pytorch.org/whl/cu129"
+explicit = true
+
+[tool.uv.workspace]
+members = ["fastfib", "apps/server"]
+
+[tool.uv.sources]
+fastfib = { workspace = true }
+fastfib-server = { workspace = true }
+torch = { index = "pytorch-cu129" }

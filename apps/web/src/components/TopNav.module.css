@@ -1,0 +1,150 @@
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  height: var(--header-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.left,
+.right,
+.nav {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.left {
+  gap: var(--space-4);
+}
+
+.brand {
+  min-height: var(--control-h);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+
+.brand:hover {
+  background: var(--color-surface-hover);
+}
+
+.nav {
+  gap: 2px;
+}
+
+.navDivider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin-inline: var(--space-3);
+  background: var(--color-border);
+}
+
+.navLink {
+  position: relative;
+  min-height: var(--control-h);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    color var(--motion-fast),
+    background-color var(--motion-fast);
+}
+
+.navLink:hover {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+}
+
+.navLinkActive {
+  color: var(--color-accent-text);
+  background: var(--color-accent-subtle);
+}
+
+.navLinkActive::after {
+  content: "";
+  position: absolute;
+  right: 10px;
+  bottom: 3px;
+  left: 10px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+}
+
+.right {
+  gap: var(--space-1);
+}
+
+.activityButton {
+  position: relative;
+}
+
+.activityGlyph {
+  width: 16px;
+  height: 16px;
+}
+
+.count {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 17px;
+  height: 17px;
+  display: grid;
+  place-items: center;
+  padding: 0 4px;
+  border: 2px solid var(--color-surface);
+  border-radius: var(--radius-pill);
+  color: #fff;
+  background: var(--color-accent);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+@media (max-width: 720px) {
+  .header {
+    padding-inline: var(--space-2);
+  }
+
+  .left {
+    gap: var(--space-1);
+    overflow: hidden;
+  }
+
+  .brand {
+    padding-inline: 6px;
+  }
+
+  .nav {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .navLink {
+    padding-inline: 8px;
+    font-size: var(--font-size-xs);
+  }
+}

@@ -1,0 +1,292 @@
+.datasetCard {
+  min-width: 0;
+}
+
+.validationActions,
+.datasetCardActions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.datasetFields {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.datasetField {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.datasetLabel {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 650;
+}
+
+.datasetControl {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.outputMap {
+  display: grid;
+  gap: 1px;
+  overflow: visible;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-border);
+}
+
+.outputRow {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(180px, 0.42fr);
+  /* Text of different sizes (Save, the mono path, to, the folder name) shares one baseline. */
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: 8px 10px;
+  background: var(--color-surface-subtle);
+}
+
+.outputWord {
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.outputMap > :first-child .outputRow {
+  border-radius: calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px) 0 0;
+}
+
+.outputMap > :last-child .outputRow {
+  border-radius: 0 0 calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px);
+}
+
+.outputMap > :only-child .outputRow {
+  border-radius: calc(var(--radius-control) - 1px);
+}
+
+.outputSource {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+  font: var(--font-size-xs)/1.45 var(--font-mono);
+}
+
+.validationHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.validationList {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.validationItem {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-subtle);
+}
+
+.validationItemTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.validationItemTitle {
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+}
+
+.validationPath,
+.validationMeta {
+  color: var(--color-text-muted);
+  font: var(--font-size-xs)/1.45 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.validationMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.reasons {
+  margin: 0;
+  padding-left: var(--space-5);
+  color: var(--color-danger);
+  font-size: var(--font-size-xs);
+}
+
+.overwriteList {
+  max-height: 280px;
+  overflow: auto;
+  margin: 0;
+  padding-left: var(--space-5);
+  color: var(--color-text-muted);
+  font: var(--font-size-xs)/1.6 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.stack {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.settingRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.advancedGroups {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.advancedGroup {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.advancedGroup + .advancedGroup {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+/* A step within an advanced-options topic, indented under the topic with its own constants. */
+.advancedStep {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--color-border);
+}
+
+.stepTitle {
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+}
+
+/* A step whose checkbox is its title. */
+.advancedStep .stepCheck {
+  font-weight: 650;
+}
+
+.parameterSet {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* Constants sit in fixed columns, so short rows do not stretch and the sets line up. */
+.parameterSet .controlGrid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 190px));
+}
+
+.rowText {
+  font-size: var(--font-size-sm);
+}
+
+.rowNote {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+/* A short caution in a settings row, next to the control it is about. */
+.rowWarning {
+  margin: 0;
+  color: var(--color-warning);
+  font-size: var(--font-size-sm);
+  font-weight: 550;
+}
+
+.checkpointPath {
+  flex: 1 1 280px;
+  min-width: 200px;
+}
+
+/* Inside a settings row, so that it outranks the inline field's own column rule. */
+.settingRow .quantileField {
+  grid-template-columns: auto 104px;
+}
+
+/* One value per axis (Z, Y, X) after a shared label such as "Strength (px)". */
+.settingRow .axisField {
+  grid-template-columns: auto 72px;
+}
+
+.axisLabel {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.groupTitle {
+  color: var(--color-text);
+  font-size: var(--font-size-md);
+  font-weight: 650;
+}
+
+.subheading {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 650;
+}
+
+/* An alert message with its recovery action at the end of the line. */
+.alertWithAction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.controlGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  /* A label that wraps to two lines must not push its input below the others in the row. */
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.restoreDefaults {
+  display: flex;
+}
+
+@media (max-width: 760px) {
+  .datasetFields {
+    grid-template-columns: 1fr;
+  }
+
+  .datasetControl {
+    grid-template-columns: 1fr;
+  }
+
+  .outputRow {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .outputRow > :last-child {
+    grid-column: 1 / -1;
+  }
+}

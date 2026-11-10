@@ -1,0 +1,49 @@
+.plot {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-subtle);
+}
+
+.header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.title {
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+}
+
+.hint,
+.cursor {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.canvas {
+  width: 100%;
+}
+
+.canvas :global(.uplot) {
+  font-family: var(--font-sans);
+}
+
+.canvas :global(.u-legend) {
+  display: none;
+}
+
+.cursor {
+  font-family: var(--font-mono);
+}
+
+@media (max-width: 640px) {
+  .header {
+    display: grid;
+  }
+}

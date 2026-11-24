@@ -198,6 +198,12 @@
           <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd>.</div>
       </li>
       <li>
+        <div class="step-title">Choose where to install it</div>
+        <p>The installer asks for the install folder. Press <kbd>Enter</kbd> to use the suggested one in your
+          home folder, or type another folder, for example on a disk with more space. The folder must be new
+          or empty: removing FastFIB later deletes it.</p>
+      </li>
+      <li>
         <div class="step-title">Wait until it says “FastFIB … is installed”</div>
         <p>This takes from 2 minutes up to about 15 minutes, depending on the computer and the network.
           When you see that message, you can close the terminal.</p>
@@ -336,9 +342,9 @@
   </details>
   <details>
     <summary>Nothing happens when I click the icon</summary>
-    <p>Open a terminal, paste <code class="inline">~/.local/share/fastfib/bin/fastfib</code>, and press <kbd>Enter</kbd>.
-      If that does not work either, send the developers the file
-      <code class="inline">~/.local/share/fastfib/logs/launcher.log</code>.</p>
+    <p>Open a terminal, paste <code class="inline">~/.local/bin/fastfib</code>, and press <kbd>Enter</kbd>.
+      If that does not work either, send the developers the file <code class="inline">logs/launcher.log</code>
+      in the install folder (<code class="inline">~/.local/share/fastfib</code> unless you chose another).</p>
   </details>
   <details>
     <summary>The browser did not open</summary>
@@ -352,7 +358,7 @@
   </details>
   <details>
     <summary>How do I remove FastFIB?</summary>
-    <p>Close FastFIB, open a terminal, paste <code class="inline">~/.local/share/fastfib/bin/fastfib uninstall</code>,
+    <p>Close FastFIB, open a terminal, paste <code class="inline">~/.local/bin/fastfib uninstall</code>,
       and press <kbd>Enter</kbd>. Your images and results are not touched.</p>
   </details>
 

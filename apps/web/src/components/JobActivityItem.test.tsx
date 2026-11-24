@@ -2,7 +2,12 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AlignJobSummary, NeuroglancerConvertJobSummary, PretrainJobSummary } from "../api/jobs";
+import type {
+  AlignJobSummary,
+  DenoiseJobSummary,
+  NeuroglancerConvertJobSummary,
+  PretrainJobSummary,
+} from "../api/jobs";
 import JobActivityItem from "./JobActivityItem";
 
 describe("Neuroglancer job progress", () => {
@@ -50,9 +55,6 @@ describe("staged job progress", () => {
     error: null,
     current: "Aligning set 2/3",
     saveDir: "/data",
-    metadataOutputName: "fastfib",
-    metadataOutputDir: "/data/fastfib",
-    workDir: "/data/fastfib/alignment",
     options: {
       xy_nm: 1,
       z_nm: null,
@@ -241,5 +243,60 @@ describe("Pretrain job", () => {
     const details = screen.getByText(/Model folder:/);
     expect(details.textContent).toContain("Resumed from the last saved steps");
     expect(details.textContent).toContain("Stages: deblur on /m/base.pt");
+  });
+});
+
+describe("denoise job", () => {
+  const job: DenoiseJobSummary = {
+    jobId: "denoise-1",
+    type: "denoise",
+    status: "completed",
+    createdAtMs: 0,
+    startedAtMs: 0,
+    finishedAtMs: 1000,
+    processed: 3,
+    total: 3,
+    error: null,
+    current: null,
+    saveDir: "/data",
+    workDir: "/data/fastfib/a_denoised/denoise",
+    configPath: "/data/fastfib/a_denoised/denoise/denoise_config.yaml",
+    manifestPath: "/data/fastfib/a_denoised/denoise/manifest.yaml",
+    pairs: [],
+    dimension: "3d",
+    modelName: "3D 5 nm SE → BSE",
+    modelSource: "bundled",
+    checkpointPath: "",
+    checkpointMetadata: {},
+    finalCheckpointPath: "/data/fastfib/a_denoised/denoise/finetune/deblur/last.pt",
+    finetune: true,
+    deblur: true,
+    gpuIndices: [0],
+    useCompile: true,
+    baseFinetuneBatchSize: 8,
+    baseFinetuneIterations: 5000,
+    deblurFinetuneBatchSize: 4,
+    deblurFinetuneIterations: 5000,
+    inferenceBatchSize: 8,
+    inferenceQuantiles: [0.01, 0.98],
+    sigmaMax: [2, 2, 2],
+    deblurStrength: [2, 2, 2],
+    outputBits: 8,
+    compress: false,
+    deleteDataset: true,
+    datasetDeleted: false,
+    warnings: ["The prepared data /data/fastfib/a_denoised/denoise/dataset could not be deleted: busy"],
+    overwrite: false,
+    logTail: [],
+    fraction: 1,
+    step: null,
+    etaSeconds: null,
+    stageEtaSeconds: null,
+  };
+
+  it("lists warnings of a finished job without failing it", () => {
+    render(<JobActivityItem job={job} nowMs={1000} queuePosition={null} onStop={vi.fn()} onRemove={vi.fn()} />);
+    expect(screen.getByText(/could not be deleted: busy/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

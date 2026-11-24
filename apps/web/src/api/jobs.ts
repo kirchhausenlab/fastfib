@@ -78,9 +78,6 @@ export type AlignJobSummary = {
   error: string | null;
   current: string | null;
   saveDir: string;
-  metadataOutputName: string;
-  metadataOutputDir: string;
-  workDir: string;
   options: {
     xy_nm: number;
     z_nm: number | null;
@@ -109,8 +106,10 @@ export type AlignJobSummary = {
     primary_output_dir: string;
     secondary_output_name: string;
     secondary_output_dir: string;
-    /** The run's record folder. */
+    /** The run's folder, in the record of the first written output. */
     run_dir: string;
+    /** The records (fastfib/<output name>) of the written outputs, the one holding the run first. */
+    record_dirs: string[];
   }>;
   overwrite: boolean;
   /** One submission with several pairs runs as one job per pair: this is pair batchIndex of batchSize. */
@@ -131,8 +130,7 @@ export type DenoiseJobSummary = {
   error: string | null;
   current: string | null;
   saveDir: string;
-  metadataOutputName: string;
-  metadataOutputDir: string;
+  /** The files the outputs share (denoise/ in the first output's record, linked from the others). */
   workDir: string;
   configPath: string;
   manifestPath: string;
@@ -141,6 +139,8 @@ export type DenoiseJobSummary = {
     secondary_dir: string;
     output_name: string;
     output_dir: string;
+    /** The output's record (fastfib/<output name>). */
+    record_dir: string;
     /** Config and log of this pair's inference. */
     run_dir: string;
     config_path: string;
@@ -168,6 +168,10 @@ export type DenoiseJobSummary = {
   deblurStrength: number[] | null;
   outputBits: 8 | 16;
   compress: boolean;
+  deleteDataset: boolean;
+  datasetDeleted: boolean;
+  /** Problems that did not fail the job, such as prepared data that could not be deleted. */
+  warnings: string[];
   overwrite: boolean;
   logTail: string[];
 } & StagedJobProgress;

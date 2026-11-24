@@ -14,7 +14,7 @@ import { Button } from "../ui/Button";
 import { Alert } from "../ui/Feedback";
 import { ActionBar, Page, Panel } from "../ui/Layout";
 import { formatXyz } from "../lib/format";
-import { isSafeSaveToName, pathBasename, resolvedPath, uniqueName } from "../lib/paths";
+import { isSafeSaveToName, pathBasename, quotedName, RECORDS_DIR, resolvedPath, uniqueName } from "../lib/paths";
 import AlignSettings, {
   DEFAULT_ALIGN_FORM,
   AlignRunOptions,
@@ -26,8 +26,8 @@ import type { AlignForm } from "./align/AlignSettings";
 type PickerTarget = { pairId: string; role: DetectorRole };
 type AlignPayload = Parameters<typeof startAlignJob>[0];
 
-function defaultOutputNames(validation: ValidateAlignDatasetsResponse, metadataOutputName: string) {
-  const seen = new Set<string>([metadataOutputName]);
+function defaultOutputNames(validation: ValidateAlignDatasetsResponse) {
+  const seen = new Set<string>([RECORDS_DIR]);
   const primary: string[] = [];
   const secondary: string[] = [];
   for (const [idx, pair] of validation.pairs.entries()) {
@@ -83,7 +83,6 @@ export default function AlignPage() {
     data: AlignSetting[] | null;
   }>({ loading: false, error: null, data: null });
   const gpus = useGpuInput();
-  const [metadataOutputName, setMetadataOutputName] = useState("fastfib");
   const [primaryOutputNames, setPrimaryOutputNames] = useState<string[]>([]);
   const [secondaryOutputNames, setSecondaryOutputNames] = useState<string[]>([]);
   const queue = useQueuedSubmit<AlignPayload, AlignConflict, string[]>(startAlignJob, (jobIds) =>
@@ -148,7 +147,7 @@ export default function AlignPage() {
       (data) => {
         setPickerTarget(null);
         if (data.valid) {
-          const defaults = defaultOutputNames(data, metadataOutputName.trim() || "fastfib");
+          const defaults = defaultOutputNames(data);
           setPrimaryOutputNames(defaults.primary);
           setSecondaryOutputNames(defaults.secondary);
           if (!data.pairs.every((pair) => pair.secondary) && alignForm.alignWith === "secondary")
@@ -163,13 +162,8 @@ export default function AlignPage() {
   const buildPayload = (): AlignPayload | null => {
     if (!validation.data?.valid) return null;
     const targetDir = effectiveSaveDir.trim();
-    const metadataName = metadataOutputName.trim();
     if (!targetDir) {
       setRunError("Choose a save directory.");
-      return null;
-    }
-    if (!isSafeSaveToName(metadataName)) {
-      setRunError(`Invalid metadata folder name: ${metadataName ? JSON.stringify(metadataName) : "empty"}.`);
       return null;
     }
     const form = alignForm;
@@ -206,7 +200,7 @@ export default function AlignPage() {
       setRunError(parsed.error);
       return null;
     }
-    const seen = new Set<string>([metadataName]);
+    const seen = new Set<string>();
     const runPairs: AlignPayload["pairs"] = [];
     for (const [idx, validatedPair] of validation.data.pairs.entries()) {
       const names: Record<"primary" | "secondary", string | undefined> = { primary: undefined, secondary: undefined };
@@ -215,7 +209,7 @@ export default function AlignPage() {
         if (role === "secondary" && !validatedPair.secondary) continue;
         const name = (role === "primary" ? primaryOutputNames[idx] : secondaryOutputNames[idx])?.trim() ?? "";
         if (!isSafeSaveToName(name)) {
-          setRunError(`Invalid output folder for set ${idx + 1}: ${name ? JSON.stringify(name) : "empty"}.`);
+          setRunError(`Invalid output folder for set ${idx + 1}: ${quotedName(name)}.`);
           return null;
         }
         if (seen.has(name)) {
@@ -234,7 +228,6 @@ export default function AlignPage() {
     }
     return {
       saveDir: targetDir,
-      metadataOutputName: metadataName,
       pairs: runPairs,
       options: {
         xyNm,
@@ -343,14 +336,6 @@ export default function AlignPage() {
 
           <OutputMap
             rows={[
-              {
-                key: "metadata",
-                source: "Alignment records, checkpoints and logs",
-                value: metadataOutputName,
-                label: "Metadata output folder",
-                disabled: runBusy,
-                onChange: setMetadataOutputName,
-              },
               ...validation.data.pairs.flatMap((pair, idx) =>
                 (["primary", "secondary"] as const)
                   .filter((role) => role === "primary" || pair.secondary)

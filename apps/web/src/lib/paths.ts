@@ -37,13 +37,24 @@ export function pathBasename(path: string): string {
   return last && last.length > 0 ? last : trimmed;
 }
 
-/** A single folder name inside the save directory (the server's rule for output and metadata folders). */
+/** The folder in a save directory that holds the record of each output (``fastfib/<output name>/``). */
+export const RECORDS_DIR = "fastfib";
+
+/** A single folder name inside the save directory (the server's rule for output folders); the records'
+ * folder name is taken. */
 export function isSafeSaveToName(name: string): boolean {
   const text = name.trim();
   if (text.length === 0) return false;
-  if (text === "." || text === "..") return false;
+  if (text === "." || text === ".." || text === RECORDS_DIR) return false;
   if (text.includes("/") || text.includes("\\") || text.includes("\u0000")) return false;
   return true;
+}
+
+/** A refused folder name as messages quote it, saying why when it is the records' folder. */
+export function quotedName(name: string): string {
+  const text = name.trim();
+  if (text === RECORDS_DIR) return `"${RECORDS_DIR}" (the folder of FastFIB's records of the outputs)`;
+  return text ? JSON.stringify(text) : "empty";
 }
 
 /** ``baseName``, or ``baseName_2``, ``_3``... when taken; the result is added to ``seen``. */

@@ -84,7 +84,6 @@ export async function validateAlignDatasets(
 /** Queue one Align job per detector set and return their ids; a ConflictsError<AlignConflict> asks to confirm replacing outputs. */
 export async function startAlignJob(payload: {
   saveDir: string;
-  metadataOutputName: string;
   pairs: Array<{
     primaryDir: string;
     secondaryDir?: string;
@@ -98,7 +97,6 @@ export async function startAlignJob(payload: {
     conflicts: true,
     body: {
       save_dir: payload.saveDir,
-      metadata_output_name: payload.metadataOutputName,
       pairs: payload.pairs.map((pair) => ({
         primary_dir: pair.primaryDir,
         secondary_dir: pair.secondaryDir,

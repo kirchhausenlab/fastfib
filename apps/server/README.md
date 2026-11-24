@@ -44,6 +44,13 @@ reachable address):
 - Forwarded headers (`X-Forwarded-*`) are trusted only from the same computer.
   For a reverse proxy on another machine, set uvicorn's `FORWARDED_ALLOW_IPS`
   to its address.
+- Everything the server writes belongs to the account that runs it. With
+  `--world-writable` it creates files and folders that every user can change
+  and delete (umask 000, inherited by the job processes), so people who submit
+  jobs to a shared server can manage what their jobs wrote from their own
+  accounts. Deleting a whole output folder also needs write permission on the
+  save folder that holds it. Files written before the option was used keep their
+  permissions.
 
 ## Development and checks
 

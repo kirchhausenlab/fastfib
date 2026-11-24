@@ -32,7 +32,7 @@ export function OverwriteDialog({
         </>
       }
     >
-      <Alert tone="warning">Existing output folders will be deleted and recreated.</Alert>
+      <Alert tone="warning">Existing output folders and their records in fastfib/ will be deleted and recreated.</Alert>
       <ul className={styles.overwriteList}>
         {paths.map((path) => (
           <li key={path}>{path}</li>

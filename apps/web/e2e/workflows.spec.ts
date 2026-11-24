@@ -727,6 +727,8 @@ test("denoise submits the chosen output intensity quantiles", async ({ page }, t
   await workflow.getByText("Advanced options", { exact: true }).click();
   await page.screenshot({ path: "test-results/denoise-advanced-light-wide.png", fullPage: true });
 
+  const deleteDataset = workflow.getByRole("checkbox", { name: "Delete preprocessed dataset at the end" });
+  await expect(deleteDataset).toBeChecked();
   const lower = workflow.getByRole("spinbutton", { name: "Lower quantile" });
   const upper = workflow.getByRole("spinbutton", { name: "Upper quantile" });
   await expect(lower).toHaveValue("0.01");
@@ -768,7 +770,9 @@ test("denoise submits the chosen output intensity quantiles", async ({ page }, t
     output_bits: 16,
     compress: false,
     gpu_indices: [0, 1],
+    delete_dataset: true,
   });
+  expect(startRequests[0]).not.toHaveProperty("metadata_output_name");
 });
 
 test("denoise fine-tunes a custom checkpoint read from its record", async ({ page }, testInfo) => {

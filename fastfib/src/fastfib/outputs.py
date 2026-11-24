@@ -1,7 +1,7 @@
 """Which folders FastFIB may delete: only those it wrote, each replaced only by the operation that wrote it.
 
 An operation that writes a folder it may later replace (a run folder of the command line, a Save ROI
-output, a denoised volume) puts a small marker file in it. Before replacing a folder, the same
+output, a denoised volume, the server's record folder of an output) puts a small marker file in it. Before replacing a folder, the same
 operation asks :func:`replace_problem`: a folder that is absent, empty, or carries that operation's
 marker can go; anything else stays, and the caller reports why.
 
@@ -24,6 +24,8 @@ KINDS = {
     "run": "a FastFIB command",
     "roi": "Save ROI",
     "denoise": "Denoise",
+    # The server's record of an output, in the save folder's fastfib/ (fastfib_server.records).
+    "record": "FastFIB as the record of an output",
 }
 
 

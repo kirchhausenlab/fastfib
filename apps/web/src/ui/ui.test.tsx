@@ -116,7 +116,7 @@ describe("dialogs", () => {
       <OverwriteDialog open paths={["/data/output"]} busy={false} onCancel={() => undefined} onConfirm={onConfirm} />,
     );
 
-    expect(screen.getByText("Existing output folders will be deleted and recreated.")).toBeInTheDocument();
+    expect(screen.getByText("Existing output folders and their records in fastfib/ will be deleted and recreated.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Replace outputs" }));
     expect(onConfirm).toHaveBeenCalledOnce();
   });

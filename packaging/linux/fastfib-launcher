@@ -22,7 +22,19 @@ VERSION="$(cat "$RELEASE_DIR/VERSION")"
 PY="$RELEASE_DIR/.venv/bin/python"
 STATE_DIR="$FASTFIB_HOME/state"
 LOG_DIR="$FASTFIB_HOME/logs"
-URL_FILE="$STATE_DIR/url"
+# The install folder can be on a network drive that several computers share, each running its own
+# FastFIB: what belongs to one computer's FastFIB (its address, port, window) is kept per computer.
+HOST="$(uname -n)"
+HOST="${HOST//[!A-Za-z0-9._-]/_}"
+HOST_DIR="$STATE_DIR/hosts/${HOST:-unknown}"
+URL_FILE="$HOST_DIR/url"
+# Held exclusively by the launcher running FastFIB on this computer (and by its server).
+RUN_LOCK="$HOST_DIR/launcher.lock"
+# Held shared by every launcher that runs FastFIB, on any computer; exclusively by what deletes
+# installed files (removing old versions, uninstalling), which so never deletes a running copy.
+SHARED_LOCK="$STATE_DIR/running.lock"
+# Held by install.sh while it installs or updates; uninstalling waits for none to run.
+INSTALLER_LOCK="$STATE_DIR/installer.lock"
 # The Neuroglancer library: FASTFIB_NEUROGLANCER_ROOT when set; otherwise the Kirchhausen lab's shared
 # library on a machine that has it, and the user's own folder elsewhere (the server's rule, in
 # apps/server/fastfib_server/neuroglancer/manifest.py).
@@ -35,11 +47,11 @@ else
     LIBRARY_DIR="$HOME/FastFIB/neuroglancer"
 fi
 
-BUSY_FILE="$STATE_DIR/busy"
-PORT_FILE="$STATE_DIR/port"
+BUSY_FILE="$HOST_DIR/busy"
+PORT_FILE="$HOST_DIR/port"
 
 unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
-mkdir -p "$STATE_DIR" "$LOG_DIR"
+mkdir -p "$HOST_DIR" "$LOG_DIR"
 # The state and the logs are this user's alone: the address FastFIB is opened with carries its access key.
 chmod -R go-rwx "$STATE_DIR" "$LOG_DIR" 2> /dev/null || true
 
@@ -69,9 +81,15 @@ trap on_exit EXIT
 remove_old_releases() {  # only the current release is kept; nothing else may be running from the others
     [ "$(readlink -f "$FASTFIB_HOME/current")" = "$RELEASE_DIR" ] || return 0
     local old
-    for old in "$FASTFIB_HOME"/releases/*; do
-        [ "$old" = "$RELEASE_DIR" ] || rm -rf "$old" 2> /dev/null || true
-    done
+    # Run with this launcher's shared lock on fd 8. The exclusive lock is granted only when no other
+    # computer runs FastFIB (perhaps an older version); converting a lock can drop it, so it is
+    # taken shared again afterwards in any case.
+    if flock -x -n 8; then
+        for old in "$FASTFIB_HOME"/releases/*; do
+            [ "$old" = "$RELEASE_DIR" ] || rm -rf "$old" 2> /dev/null || true
+        done
+    fi
+    flock -s -w 30 8 || fail "FastFIB is being removed on another computer. Wait for that to finish, then start FastFIB again."
 }
 
 download_text() {
@@ -92,7 +110,7 @@ open_browser() {
     fi
 }
 
-log_launch() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG_DIR/launcher.log"; }
+log_launch() { printf '%s %s %s\n' "$(date '+%F %T')" "$HOST" "$*" >> "$LOG_DIR/launcher.log"; }
 
 show_error_window() {  # for problems found before any terminal window exists
     log_launch "error: $1"
@@ -139,7 +157,7 @@ start_terminal() {  # start_terminal NAME COMMAND...: open a new window running 
 run_in_terminal() {  # re-run 'fastfib' in a new terminal window, trying each terminal in turn
     local launch_id name tried=" " pid status marker _
     launch_id="$$-$(date +%s)"
-    marker="$STATE_DIR/terminal.$launch_id"
+    marker="$HOST_DIR/terminal.$launch_id"
     for name in $(terminal_candidates); do
         case "$tried" in *" $name "*) continue ;; esac
         tried="$tried$name "
@@ -174,7 +192,7 @@ Details: $LOG_DIR/launcher.log"
 # ------------------------------------------------------------- updates
 install_version() {  # run the installer of release $1; it switches 'current' only on success
     local installer
-    installer="$(mktemp "$STATE_DIR/install.XXXXXX.sh")"
+    installer="$(mktemp "$HOST_DIR/install.XXXXXX.sh")"
     if ! download_text "$RELEASES_URL/download/$1/install.sh" > "$installer"; then
         rm -f "$installer"
         return 1
@@ -226,7 +244,8 @@ cmd_update() {
         say "FastFIB $VERSION is the latest version."
         return 0
     fi
-    exec 9> "$STATE_DIR/launcher.lock"
+    # Another computer may keep running its FastFIB: the installer leaves the version it runs in place.
+    exec 9<> "$RUN_LOCK"
     flock -n 9 || fail "FastFIB is running. Close its window first, then update."
     printf 'updated' > "$BUSY_FILE"
     install_version "$latest" || {
@@ -239,10 +258,15 @@ cmd_update() {
 # ------------------------------------------------------------- uninstall
 cmd_uninstall() {
     local answer="" desktop_dir favorites
-    exec 9> "$STATE_DIR/launcher.lock"
-    flock -n 9 || fail "FastFIB is running. Close its window first, then uninstall."
-    [ -d "$FASTFIB_HOME/releases" ] && [ -f "$FASTFIB_HOME/bin/fastfib" ] \
+    # Only a folder the installer marked as its own is deleted, and only while FastFIB runs nowhere
+    # (no launcher holds the shared lock, on any computer) and no installer is at work.
+    [ -f "$FASTFIB_HOME/.fastfib-install" ] && [ -d "$FASTFIB_HOME/releases" ] && [ -f "$FASTFIB_HOME/bin/fastfib" ] \
         || fail "$FASTFIB_HOME does not look like a FastFIB install folder; nothing was removed."
+    exec 8<> "$SHARED_LOCK"
+    flock -x -n 8 || fail "FastFIB is running on this computer or on another one that shares this install folder.
+Close it everywhere first, then uninstall."
+    exec 7<> "$INSTALLER_LOCK"
+    flock -n 7 || fail "FastFIB is being installed or updated. Wait for that to finish, then uninstall."
 
     printf 'removed' > "$BUSY_FILE"
     say "This removes FastFIB from this computer ($FASTFIB_HOME)."
@@ -328,22 +352,25 @@ PY
 }
 
 cmd_run() {
-    exec 9> "$STATE_DIR/launcher.lock"
+    # Shared with the launchers of other computers; waits briefly for a removal of old versions.
+    exec 8<> "$SHARED_LOCK"
+    flock -s -w 30 8 || fail "FastFIB is being removed on this or another computer. Wait for that to finish, then start FastFIB again."
+    exec 9<> "$RUN_LOCK"
     if ! flock -n 9; then
         show_running
         return 0
     fi
     if [ -z "${FASTFIB_IN_TERMINAL:-}" ] && ! [ -t 1 ] && has_display; then
         log_launch "started without a terminal (from the icon)"
-        exec 9>&-
+        exec 9>&- 8>&-
         run_in_terminal
         return
     fi
     # Tell the launcher that opened this window that it did; it removes the marker. The id is then
     # dropped, so that a restart after an update does not write a marker nobody waits for.
-    [ -z "${FASTFIB_LAUNCH_ID:-}" ] || : > "$STATE_DIR/terminal.$FASTFIB_LAUNCH_ID"
+    [ -z "${FASTFIB_LAUNCH_ID:-}" ] || : > "$HOST_DIR/terminal.$FASTFIB_LAUNCH_ID"
     unset FASTFIB_LAUNCH_ID
-    find "$STATE_DIR" -name 'terminal.*' -mmin +10 -delete 2> /dev/null || true
+    find "$HOST_DIR" -name 'terminal.*' -mmin +10 -delete 2> /dev/null || true
     # This window owns FastFIB now: a note left by an interrupted update or uninstall is stale.
     rm -f "$URL_FILE" "$BUSY_FILE"
     remove_old_releases
@@ -355,7 +382,7 @@ cmd_run() {
     local token port log server_pid url
     token="$("$PY" -c 'import secrets; print(secrets.token_urlsafe(32))')"
     port="$(choose_port)"
-    log="$LOG_DIR/fastfib-$(date +%Y%m%d-%H%M%S).log"
+    log="$LOG_DIR/fastfib-$HOST-$(date +%Y%m%d-%H%M%S).log"
     find "$LOG_DIR" -name 'fastfib-*.log' -mtime +30 -delete 2> /dev/null || true
     # Created private before the server writes to it (the server's own files keep the user's umask).
     (umask 077 && : > "$log")

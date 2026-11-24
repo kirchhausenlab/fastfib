@@ -30,6 +30,7 @@ from fastfib_server.intensity import (
     to_output_units,
 )
 from fastfib.outputs import OutputNotReplaceable, claim_output, remove_for_replacement, replace_problem
+from fastfib_server.records import RECORDS_DIR
 from fastfib_server.fs_roots import outputs_overlap_problem
 from fastfib_server.masking import MaskCval, check_mask_cval, format_mask_cval
 from fastfib_server.tiff_inspection import FIBICS_XML_TAG, inspect_stack_preprocess_capabilities
@@ -65,10 +66,11 @@ class DatasetSavePlan:
 
 
 def is_safe_save_to_name(name: str) -> bool:
+    """A folder name for an output in a save folder; ``fastfib`` is the folder of the outputs' records."""
     text = name.strip()
     if not text:
         return False
-    if text in {".", ".."}:
+    if text in {".", "..", RECORDS_DIR}:
         return False
     if any(sep in text for sep in ("/", "\\", "\x00")):
         return False
@@ -286,6 +288,7 @@ def build_save_plans(
 
 def write_roi_metadata_txt(
     plan: DatasetSavePlan,
+    record_dir: Path,
     *,
     roi: RoiBounds,
     invert_lut: bool,
@@ -319,7 +322,8 @@ def write_roi_metadata_txt(
         "canonical_shape2d": list(plan.canonical_shape2d) if plan.canonical_shape2d is not None else None,
         "created_at_ms": int(time.time() * 1000),
     }
-    (plan.output_dir / "roi.txt").write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+    # In the output's record folder (fastfib_server.records), so that the output holds only its slices.
+    (record_dir / "roi.txt").write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -677,7 +681,10 @@ def save_roi_fast(
             dst_path = ds.plan.output_dir / src_path.name
             if ds.can_copy:
                 # Always a copy, never a hard link: editing the saved file must not edit the source.
-                shutil.copy2(src_path, dst_path)
+                # Its times are the source's; its permissions are those of a new file (the umask), not the source's.
+                shutil.copyfile(src_path, dst_path)
+                source_stat = os.stat(src_path)
+                os.utime(dst_path, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
             else:
                 crop = _read_tiff_crop(src_path, roi_y=ds.roi_y, roi_x=ds.roi_x)
                 if ds.saturating_value is not None:

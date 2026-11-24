@@ -98,7 +98,6 @@ class JobPathTests(unittest.TestCase):
     def denoise(self, save: Path, a: Path, b: Path, output: str = "out", **changes):
         payload = {
             "save_dir": str(save),
-            "metadata_output_name": "fastfib",
             "pairs": [{"primary_dir": str(a), "secondary_dir": str(b), "output_name": output}],
             "bundled_model": "3d-5nm-se-bse",
             "gpu_indices": [0],
@@ -187,13 +186,7 @@ class JobPathTests(unittest.TestCase):
         cases = {
             "roi-save": lambda: self.roi(save, self.root / "a", self.root / "b", save_to="escape", overwrite=True),
             "align output": lambda: self.align(save, self.root / "a", self.root / "b", "escape", overwrite=True),
-            "align metadata": lambda: self.align(
-                save, self.root / "a", self.root / "b", metadata_output_name="escape", overwrite=True
-            ),
             "denoise output": lambda: self.denoise(save, self.root / "a", self.root / "b", "escape", overwrite=True),
-            "denoise metadata": lambda: self.denoise(
-                save, self.root / "a", self.root / "b", metadata_output_name="escape", overwrite=True
-            ),
             "pretrain": lambda: self.pretrain(save, self.root / "a", self.root / "b", "escape", overwrite=True),
         }
         for name, start in cases.items():
@@ -204,6 +197,17 @@ class JobPathTests(unittest.TestCase):
                 self.assertIn("nvalid", response.detail)
         self.assertEqual(self.launched, [])
         self.assertEqual(sorted(p.name for p in self.outside.iterdir()), ["a", "b"])
+
+    def test_a_linked_records_folder_cannot_send_records_elsewhere(self) -> None:
+        save = self.root / "save"
+        (save / "fastfib").symlink_to(self.outside, target_is_directory=True)
+        for name in ("roi-save", "align", "denoise"):
+            with self.subTest(job=name):
+                response = self.starts()[name](save, self.root / "a", self.root / "b")
+                self.assertIsInstance(response, HTTPException)
+                self.assertEqual(response.status_code, 400, response.detail)
+                self.assertIn("symbolic link", response.detail)
+        self.assertEqual(self.launched, [])
 
 
 if __name__ == "__main__":

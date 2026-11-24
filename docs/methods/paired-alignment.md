@@ -546,9 +546,10 @@ of choices:
 - **Alignment refinement: Long-range consistency** (on) is the
   multi-separation solve of step 9; **Remove slow drift** (off) is lean removal.
 
-The output map names the metadata folder (run records go to
-`<metadata>/alignment/<first output folder>/`) and a folder per detector; every
-detector of a set is saved. Below it, "Saved data" holds **Compress** (off;
+The output map names a folder per detector; every detector of a set is saved.
+The run's records go to `fastfib/<first output folder>/alignment/` in the save
+folder, linked from the other detector's record (see
+[records of outputs](../architecture.md#records-of-outputs)). Below it, "Saved data" holds **Compress** (off;
 lossless TIFF compression) and the bit depth (`--bits`; by default the
 input's). For 16-bit input it also shows the Lower and Upper quantile of the
 intensity window (`--window-quantiles`, default 0.0001 and 0.9999), which set

@@ -22,7 +22,7 @@ from omegaconf import OmegaConf
 from pydantic import BaseModel, Field, field_validator
 
 from fastfib.outputs import OutputNotReplaceable, remove_for_replacement, replace_problem
-from fastfib_server import fastfib_env, fs_roots, alignment_settings
+from fastfib_server import alignment_settings, fastfib_env, fs_roots, records
 from fastfib_server.align_api import secondary_mismatch_reason
 from fastfib_server.denoise_models import BUNDLED_MODELS, get_bundled_model, get_denoise_run_spec
 from fastfib_server.fs_roots import outputs_overlap_problem, require_path
@@ -78,6 +78,30 @@ def _require_replaceable(outputs: Iterable[Path], kind: str) -> None:
         problem = replace_problem(output, kind)
         if problem:
             raise HTTPException(status_code=400, detail=problem)
+
+
+def _require_records_root(save_dir: Path) -> None:
+    """Refuse a save folder whose ``fastfib/`` cannot hold the records of its outputs."""
+    problem = records.root_problem(save_dir)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+
+
+def _require_replaceable_records(save_dir: Path, output_names: Iterable[str]) -> None:
+    """Refuse, before any overwrite question, an existing record folder FastFIB did not write."""
+    problem = records.replace_records_problem(save_dir, output_names)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+
+
+def _record_conflicts(save_dir: Path, output_names: Iterable[str]) -> list[Path]:
+    """The existing records of ``output_names`` whose output folder is gone (the overwrite question lists
+    them too: a new output replaces them)."""
+    return [
+        record
+        for record in records.existing_records(save_dir, output_names)
+        if not ((save_dir / record.name).exists() or (save_dir / record.name).is_symlink())
+    ]
 
 
 def _require_outputs_apart(outputs: list[Path], inputs: list[Path]) -> None:
@@ -147,7 +171,6 @@ class AlignOptions(BaseModel):
 
 class StartAlignJobRequest(BaseModel):
     save_dir: str = Field(..., min_length=1)
-    metadata_output_name: str = Field("fastfib", min_length=1)
     pairs: list[AlignPairSpec] = Field(..., min_length=1)
     options: AlignOptions = Field(default_factory=AlignOptions)
     overwrite: bool = False
@@ -186,7 +209,6 @@ class StartRoiSaveJobRequest(BaseModel):
 
 class StartDenoiseJobRequest(BaseModel):
     save_dir: str = Field(..., min_length=1)
-    metadata_output_name: str = Field(..., min_length=1)
     pairs: list[DenoisePairSpec] = Field(..., min_length=1)
     # A bundled model (its id, see denoise_models.BUNDLED_MODELS) or a saved checkpoint file.
     model_source: Literal["bundled", "saved"] = "bundled"
@@ -210,6 +232,8 @@ class StartDenoiseJobRequest(BaseModel):
     deblur_finetune_iterations: int | None = Field(None, ge=1000, le=10_000_000)
     inference_batch_size: int | None = Field(None, ge=1, le=65536)
     inference_quantiles: tuple[float, float] | None = None
+    # Delete the prepared data (the record's denoise/dataset/) once every output is written.
+    delete_dataset: bool = True
     overwrite: bool = False
 
     @field_validator("inference_quantiles")
@@ -399,9 +423,8 @@ class AlignJobState(StagedJob):
     kind: ClassVar[str] = "align"
 
     save_dir: str
-    metadata_output_name: str
-    metadata_output_dir: str
-    work_dir: str
+    # Each pair's run_dir is <record of its first written output>/alignment; record_dirs lists the records
+    # of its written outputs, that one first.
     pairs: list[dict[str, Any]]
     overwrite: bool
     options: dict[str, Any] = field(default_factory=dict)
@@ -414,9 +437,6 @@ class AlignJobState(StagedJob):
     def details(self) -> dict[str, Any]:
         return {
             "saveDir": self.save_dir,
-            "metadataOutputName": self.metadata_output_name,
-            "metadataOutputDir": self.metadata_output_dir,
-            "workDir": self.work_dir,
             "options": self.options,
             "warnings": dict(self.warnings),
             "pairs": self.pairs,
@@ -432,8 +452,7 @@ class DenoiseJobState(StagedJob):
     kind: ClassVar[str] = "denoise"
 
     save_dir: str
-    metadata_output_name: str
-    metadata_output_dir: str
+    # The files the outputs share: denoise/ in the record of the first output, linked from the others.
     work_dir: str
     config_path: str
     manifest_path: str
@@ -464,12 +483,16 @@ class DenoiseJobState(StagedJob):
     deblur_strength: list[float] | None = None
     output_bits: int = 8
     compress: bool = False
+    delete_dataset: bool = True
+    dataset_deleted: bool = False
+    # Set once the job has replaced the records: before that, work_dir may belong to an earlier run.
+    records_written: bool = False
+    # Problems that did not fail the job, such as prepared data that could not be deleted.
+    warnings: list[str] = field(default_factory=list)
 
     def details(self) -> dict[str, Any]:
         return {
             "saveDir": self.save_dir,
-            "metadataOutputName": self.metadata_output_name,
-            "metadataOutputDir": self.metadata_output_dir,
             "workDir": self.work_dir,
             "configPath": self.config_path,
             "manifestPath": self.manifest_path,
@@ -494,6 +517,9 @@ class DenoiseJobState(StagedJob):
             "deblurStrength": self.deblur_strength,
             "outputBits": self.output_bits,
             "compress": self.compress,
+            "deleteDataset": self.delete_dataset,
+            "datasetDeleted": self.dataset_deleted,
+            "warnings": list(self.warnings),
             "overwrite": self.overwrite,
             **super().details(),
         }
@@ -921,8 +947,6 @@ def _build_denoise_config(job: DenoiseJobState) -> None:
     work_dir.mkdir(parents=True, exist_ok=True)
     OmegaConf.save(config=cfg, f=Path(job.config_path))
 
-    inference_config_dir = work_dir / "inference_configs"
-    inference_config_dir.mkdir(parents=True, exist_ok=True)
     for idx, pair in enumerate(job.pairs):
         inference_cfg = OmegaConf.create(OmegaConf.to_container(cfg, resolve=False))
         inference_cfg.inference.experiment_index = idx
@@ -931,6 +955,10 @@ def _build_denoise_config(job: DenoiseJobState) -> None:
         OmegaConf.save(config=inference_cfg, f=Path(pair["config_path"]))
 
     _write_denoise_run_manifest(job)
+
+
+# The folder in the record of a Denoise run's first output that holds what its outputs share.
+_DENOISE_SHARED = "denoise"
 
 
 def _write_denoise_run_manifest(job: DenoiseJobState) -> None:
@@ -962,6 +990,8 @@ def _write_denoise_run_manifest(job: DenoiseJobState) -> None:
         "deblur_strength": job.deblur_strength,
         "output_bits": job.output_bits,
         "compress": job.compress,
+        "delete_dataset": job.delete_dataset,
+        "dataset_deleted": job.dataset_deleted,
         "config_path": job.config_path,
         "work_dir": job.work_dir,
         "pairs": job.pairs,
@@ -1404,6 +1434,25 @@ def _alignment_warnings(run_dir: Path) -> dict[str, int]:
     return {str(name): int(count) for name, count in (status.get("warnings") or {}).items() if count}
 
 
+def _replace_align_records(job: AlignJobState, pair: dict[str, Any]) -> None:
+    """New records for the set's outputs, the first holding the run and the other linking to it. The
+    outputs are checked first as the alignment command will check them, so that a run refused there has
+    not already replaced the records."""
+    for role in _DETECTORS:
+        target = pair[f"{role}_output_dir"]
+        if not target or not (Path(target).exists() or Path(target).is_symlink()):
+            continue
+        if Path(target).is_symlink() or not (Path(target) / ALIGNMENT_MARKER).is_file():
+            raise OutputNotReplaceable(
+                f"{target} was not written by an alignment run; FastFIB does not replace it. "
+                "Choose another name, or delete the folder yourself."
+            )
+        if not job.overwrite:
+            raise FileExistsError(target)
+    record_dirs = records.replace_records(Path(job.save_dir), _align_output_names(pair), overwrite=job.overwrite)
+    records.share(record_dirs[0], _ALIGN_RUN, record_dirs)
+
+
 def _run_align_job(job: AlignJobState) -> None:
     try:
         # The alignment runs many processes; each must stay single-threaded.
@@ -1417,6 +1466,7 @@ def _run_align_job(job: AlignJobState) -> None:
         for idx, pair in enumerate(job.pairs):
             _raise_if_stopped(job)
             _start_stage(job, idx)
+            _replace_align_records(job, pair)
             _run_job_process(
                 job,
                 _align_stage_label(job, idx),
@@ -1436,10 +1486,7 @@ def _run_align_job(job: AlignJobState) -> None:
 
 
 def _run_denoise_stages(job: DenoiseJobState) -> None:
-    if Path(job.work_dir).exists():
-        raise FileExistsError(f"Denoise run directory already exists: {job.work_dir}")
-
-    # Every output is checked before any is deleted; only an earlier Denoise output is replaced.
+    # Every output and record is checked before any is deleted; only an earlier Denoise output is replaced.
     output_dirs = [Path(pair["output_dir"]) for pair in job.pairs]
     for output_dir in output_dirs:
         if (output_dir.exists() or output_dir.is_symlink()) and not job.overwrite:
@@ -1447,9 +1494,15 @@ def _run_denoise_stages(job: DenoiseJobState) -> None:
         problem = replace_problem(output_dir, "denoise")
         if problem:
             raise OutputNotReplaceable(problem)
+    record_dirs = records.replace_records(
+        Path(job.save_dir), [pair["output_name"] for pair in job.pairs], overwrite=job.overwrite
+    )
+    job.records_written = True
     for output_dir in output_dirs:
         remove_for_replacement(output_dir, "denoise")
 
+    Path(job.work_dir).mkdir()
+    records.share(record_dirs[0], _DENOISE_SHARED, record_dirs)
     _build_denoise_config(job)
 
     stages: list[tuple[str, str, bool, str | None]] = [("Preprocess", "preprocess.py", False, None)]
@@ -1477,6 +1530,23 @@ def _run_denoise_stages(job: DenoiseJobState) -> None:
         _run_fastfib_script(job, stage_label, script_name, use_gpus=use_gpus, config_path=config_path)
         _finish_stage(job)
 
+    if job.delete_dataset:
+        _delete_denoise_dataset(job)
+
+
+def _delete_denoise_dataset(job: DenoiseJobState) -> None:
+    """Delete the prepared data of a finished run; a failure is a warning, since every output is written."""
+    dataset_dir = Path(job.work_dir) / "dataset"
+    try:
+        if dataset_dir.exists():
+            shutil.rmtree(dataset_dir)
+    except OSError as exc:
+        with job.lock:
+            job.warnings.append(f"The prepared data {dataset_dir} could not be deleted: {exc}")
+        return
+    with job.lock:
+        job.dataset_deleted = True
+
 
 def _run_denoise_job(job: DenoiseJobState) -> None:
     try:
@@ -1485,7 +1555,7 @@ def _run_denoise_job(job: DenoiseJobState) -> None:
         _write_denoise_run_manifest(job)
     except Exception as exc:
         finish_job(job, exc)
-        if Path(job.work_dir).exists():
+        if job.records_written and Path(job.work_dir).exists():
             try:
                 _write_denoise_run_manifest(job)
             except Exception as manifest_exc:
@@ -1510,6 +1580,12 @@ def _run_roi_save_job(job: RoiSaveJobState) -> None:
             copy_metadata_risky=job.copy_metadata_risky,
             mask_cval=job.mask_cval,
         )
+        # Every output is checked before the records are replaced; save_roi_fast replaces the outputs.
+        for plan in plans:
+            problem = replace_problem(plan.output_dir, "roi")
+            if problem:
+                raise OutputNotReplaceable(problem)
+        record_dirs = records.replace_records(save_dir, [plan.save_to for plan in plans], overwrite=job.overwrite)
 
         with job.lock:
             job.total = sum(len(p.tiff_paths) for p in plans)
@@ -1544,9 +1620,10 @@ def _run_roi_save_job(job: RoiSaveJobState) -> None:
             job.conversions = result.conversions
         _raise_if_stopped(job)
 
-        for plan, conversion in zip(plans, result.conversions, strict=True):
+        for plan, record_dir, conversion in zip(plans, record_dirs, result.conversions, strict=True):
             write_roi_metadata_txt(
                 plan,
+                record_dir,
                 roi=roi,
                 invert_lut=job.invert_lut,
                 copy_metadata_risky=job.copy_metadata_risky,
@@ -1610,13 +1687,21 @@ def start_roi_save_job(
 
         if (out_dir.exists() or out_dir.is_symlink()) and not payload.overwrite:
             conflicts.append({"sourceDir": str(resolved), "outputDir": str(out_dir), "saveTo": save_to})
+        elif not payload.overwrite:
+            conflicts.extend(
+                {"sourceDir": str(resolved), "outputDir": str(record), "saveTo": save_to}
+                for record in _record_conflicts(save_dir, [save_to])
+            )
 
         sources.append(resolved)
         outputs.append(out_dir)
         datasets.append({"source_dir": str(resolved), "save_to": save_to})
 
-    _require_outputs_apart(outputs, sources)
+    _require_records_root(save_dir)
+    names = [item["save_to"] for item in datasets]
+    _require_outputs_apart([*outputs, *(records.record_dir(save_dir, name) for name in names)], sources)
     _require_replaceable(outputs, "roi")
+    _require_replaceable_records(save_dir, names)
 
     if conflicts and not payload.overwrite:
         return JSONResponse(
@@ -1663,6 +1748,15 @@ def start_roi_save_job(
 
 
 _DETECTORS = ("primary", "secondary")
+# The alignment run's folder in the record of a set's first written output.
+_ALIGN_RUN = "alignment"
+# fastfib.alignment.runner.MARKER, in each folder an alignment run wrote (not imported: the runner loads torch).
+ALIGNMENT_MARKER = ".fastfib-alignment"
+
+
+def _align_output_names(pair: dict[str, Any]) -> list[str]:
+    """The written outputs of an alignment set, primary first."""
+    return [pair[f"{role}_output_name"] for role in _DETECTORS if pair[f"{role}_output_name"]]
 
 
 @router.post("/align/start")
@@ -1691,14 +1785,7 @@ def start_align_job(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     save_dir = require_path(payload.save_dir, roots, "dir", "Save directory")
-    metadata_output_name = payload.metadata_output_name.strip()
-    if not is_safe_save_to_name(metadata_output_name):
-        raise HTTPException(status_code=400, detail=f"Invalid metadata output folder name: {metadata_output_name!r}.")
-    # Resolved, so that a link under the save folder cannot send the run's files somewhere else.
-    metadata_output_dir = (save_dir / metadata_output_name).resolve()
-    if not metadata_output_dir.is_relative_to(save_dir):
-        raise HTTPException(status_code=400, detail=f"Invalid metadata output folder name: {metadata_output_name!r}.")
-    work_dir = metadata_output_dir / "alignment"
+    _require_records_root(save_dir)
 
     secondary_reason = secondary_mismatch_reason(
         [bool(pair.secondary_dir and pair.secondary_dir.strip()) for pair in payload.pairs]
@@ -1706,7 +1793,7 @@ def start_align_job(
     if secondary_reason:
         raise HTTPException(status_code=400, detail=secondary_reason)
 
-    seen_names = {metadata_output_name}
+    seen_names: set[str] = set()
     inputs: list[Path] = []
     pairs: list[dict[str, Any]] = []
     for idx, pair in enumerate(payload.pairs):
@@ -1743,7 +1830,7 @@ def start_align_job(
             outputs[role] = str(output_dir)
         if not outputs:
             raise HTTPException(status_code=400, detail=f"{label}: choose at least one detector to write.")
-        run_name = next(iter(names.values()))
+        record_dirs = [str(records.record_dir(save_dir, name)) for name in names.values()]
         pairs.append(
             {
                 "primary_dir": str(primary_dir),
@@ -1752,34 +1839,33 @@ def start_align_job(
                 "primary_output_dir": outputs.get("primary", ""),
                 "secondary_output_name": names.get("secondary", ""),
                 "secondary_output_dir": outputs.get("secondary", ""),
-                "run_dir": str(work_dir / run_name),
+                # The run's files, in the record of the first written output; the other one links to them.
+                "run_dir": str(Path(record_dirs[0]) / _ALIGN_RUN),
+                "record_dirs": record_dirs,
             }
         )
 
+    all_names = [name for pair in pairs for name in _align_output_names(pair)]
     _require_outputs_apart(
         [
             Path(target)
             for pair in pairs
-            for target in (pair["run_dir"], pair["primary_output_dir"], pair["secondary_output_dir"])
+            for target in (*pair["record_dirs"], pair["primary_output_dir"], pair["secondary_output_dir"])
             if target
         ],
         inputs,
     )
+    _require_replaceable_records(save_dir, all_names)
 
     conflicts: list[dict[str, str]] = []
     for pair in pairs:
-        run_dir = Path(pair["run_dir"])
-        if run_dir.exists():
-            conflicts.append(
-                {
-                    "kind": "alignment_metadata",
-                    "outputDir": str(run_dir),
-                    "outputName": str(run_dir.relative_to(save_dir)),
-                }
-            )
         for target in (pair["primary_output_dir"], pair["secondary_output_dir"]):
-            if target and Path(target).exists():
+            if target and (Path(target).exists() or Path(target).is_symlink()):
                 conflicts.append({"kind": "aligned", "outputDir": target, "outputName": Path(target).name})
+        for record in _record_conflicts(save_dir, _align_output_names(pair)):
+            conflicts.append(
+                {"kind": "record", "outputDir": str(record), "outputName": str(record.relative_to(save_dir))}
+            )
     if conflicts and not payload.overwrite:
         return JSONResponse(
             status_code=409,
@@ -1797,9 +1883,6 @@ def start_align_job(
             created_at_ms=created_at_ms,
             total=1,
             save_dir=str(save_dir),
-            metadata_output_name=metadata_output_name,
-            metadata_output_dir=str(save_dir / metadata_output_name),
-            work_dir=str(work_dir),
             pairs=[pair],
             overwrite=bool(payload.overwrite),
             options=job_options,
@@ -1882,9 +1965,7 @@ def start_denoise_job(
     roots = _roots()
 
     save_dir = require_path(payload.save_dir, roots, "dir", "Save directory")
-    metadata_output_name = payload.metadata_output_name.strip()
-    if not is_safe_save_to_name(metadata_output_name):
-        raise HTTPException(status_code=400, detail=f"Invalid metadata output folder name: {metadata_output_name!r}.")
+    _require_records_root(save_dir)
 
     _require_gpus(payload.gpu_indices)
 
@@ -1968,15 +2049,8 @@ def start_denoise_job(
         if problem:
             raise HTTPException(status_code=400, detail=problem)
 
-    seen_names = {metadata_output_name}
-    metadata_output_dir = (save_dir / metadata_output_name).resolve()
-    if not metadata_output_dir.is_relative_to(save_dir):
-        raise HTTPException(status_code=400, detail=f"Invalid metadata output folder name: {metadata_output_name!r}.")
-    if metadata_output_dir.exists() and not metadata_output_dir.is_dir():
-        raise HTTPException(status_code=400, detail=f"Metadata output path is not a directory: {metadata_output_dir}")
-
+    seen_names: set[str] = set()
     job_id = _new_job_id("denoise")
-    work_dir = metadata_output_dir / f"denoised_{dimension}" / job_id.removeprefix("denoise_")
     inputs: list[Path] = []
     pairs: list[dict[str, str]] = []
     for idx, pair in enumerate(payload.pairs):
@@ -2009,6 +2083,7 @@ def start_denoise_job(
                 status_code=400, detail=f"Invalid denoised output folder name for pair {idx + 1}: {output_name!r}."
             )
 
+        record_dir = records.record_dir(save_dir, output_name)
         pairs.append(
             {
                 "primary_dir": str(primary_dir),
@@ -2016,27 +2091,35 @@ def start_denoise_job(
                 "secondary_dir": str(secondary_dir or primary_dir),
                 "output_name": output_name,
                 "output_dir": str(output_dir),
+                "record_dir": str(record_dir),
                 # Config and log of this pair's inference; its planes go straight to output_dir.
-                "run_dir": str(work_dir / "inference" / output_name),
-                "config_path": str(work_dir / "inference_configs" / f"inference_{idx:03d}.yaml"),
+                "run_dir": str(record_dir / "inference"),
+                "config_path": str(record_dir / "inference_config.yaml"),
             }
         )
 
-    _require_outputs_apart([work_dir, *(Path(pair["output_dir"]) for pair in pairs)], inputs)
+    output_names = [pair["output_name"] for pair in pairs]
+    record_dirs = [Path(pair["record_dir"]) for pair in pairs]
+    # The files every output shares (settings, prepared data, fine-tuned model) are in the first record.
+    work_dir = record_dirs[0] / _DENOISE_SHARED
+    _require_outputs_apart([*record_dirs, *(Path(pair["output_dir"]) for pair in pairs)], inputs)
 
     if checkpoint_path:
         selected_checkpoint = Path(checkpoint_path)
         for pair in pairs:
-            output_dir = Path(pair["output_dir"])
-            if selected_checkpoint.is_relative_to(output_dir):
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        f"Selected checkpoint {selected_checkpoint} is inside output folder {output_dir}; "
-                        "it would be deleted when that output is overwritten."
-                    ),
-                )
+            for folder in (Path(pair["output_dir"]), Path(pair["record_dir"])):
+                if selected_checkpoint.is_relative_to(folder) or selected_checkpoint.resolve().is_relative_to(
+                    folder.resolve()
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Selected checkpoint {selected_checkpoint} is inside {folder}, which this run "
+                            "replaces; copy the checkpoint elsewhere or write the output under another name."
+                        ),
+                    )
     _require_replaceable([Path(pair["output_dir"]) for pair in pairs], "denoise")
+    _require_replaceable_records(save_dir, output_names)
 
     conflicts: list[dict[str, str]] = []
     for pair in pairs:
@@ -2049,6 +2132,8 @@ def start_denoise_job(
                     "outputName": pair["output_name"],
                 }
             )
+    for record in _record_conflicts(save_dir, output_names):
+        conflicts.append({"kind": "record", "outputDir": str(record), "outputName": str(record.relative_to(save_dir))})
 
     if conflicts and not payload.overwrite:
         return JSONResponse(
@@ -2077,8 +2162,6 @@ def start_denoise_job(
         owner_client_id=client_id,
         total=1 + (1 if payload.finetune else 0) + len(pairs),
         save_dir=str(save_dir),
-        metadata_output_name=metadata_output_name,
-        metadata_output_dir=str(metadata_output_dir),
         work_dir=str(work_dir),
         config_path=str(config_path),
         manifest_path=str(manifest_path),
@@ -2106,6 +2189,7 @@ def start_denoise_job(
         deblur_strength=deblur_strength,
         output_bits=int(payload.output_bits),
         compress=bool(payload.compress),
+        delete_dataset=bool(payload.delete_dataset),
     )
 
     launch_or_queue_job(

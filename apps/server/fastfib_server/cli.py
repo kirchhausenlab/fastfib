@@ -49,7 +49,25 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Enable auto-reload (development only).",
     )
+    parser.add_argument(
+        "--world-writable",
+        action="store_true",
+        help=(
+            "Create every file and folder readable and writable by every user of this computer and its "
+            "file servers (umask 000), so that people who use a shared server can change and delete what "
+            "their jobs wrote."
+        ),
+    )
     args = parser.parse_args(argv)
+
+    if args.world_writable:
+        # Inherited by the job processes and by uvicorn's reloader and workers.
+        os.umask(0)
+        print(
+            "FastFIB creates files and folders that every user can change and delete (--world-writable).",
+            file=sys.stderr,
+            flush=True,
+        )
 
     warning = open_access_warning(args.host, args.port)
     if warning:

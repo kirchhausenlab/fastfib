@@ -4,7 +4,8 @@
 #   wget -nv -O- https://github.com/kirchhausenlab/fastfib/releases/latest/download/install.sh | bash
 #
 # Environment overrides (all optional):
-#   FASTFIB_HOME     install folder (default: ~/.local/share/fastfib)
+#   FASTFIB_HOME     install folder, without asking (default: the existing install, else asked
+#                    on a first install with ~/.local/share/fastfib suggested)
 #   FASTFIB_VERSION  release tag to install (default: the latest release)
 #   FASTFIB_RELEASES_URL  where releases are downloaded from (for testing)
 #   FASTFIB_MODELS_URL    where trained models are downloaded from (for testing)
@@ -28,7 +29,12 @@ NEEDED_GB=12
 UPDATE_NEEDED_GB=2
 
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
-FASTFIB_HOME="${FASTFIB_HOME:-$DATA_HOME/fastfib}"
+DEFAULT_HOME="$DATA_HOME/fastfib"
+# Marks a folder as a FastFIB install, written before anything else goes in. Only such a folder is
+# updated, and uninstalling deletes it whole, so a first install goes only into a new or empty folder.
+INSTALL_MARKER=".fastfib-install"
+# What the installer writes can be changed by this user only: FastFIB runs from it as this user.
+umask 022
 
 unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
 
@@ -38,11 +44,10 @@ fail() {
     printf '\n*** FastFIB could not be installed ***\n%s\n\n' "$*" >&2
     exit 1
 }
-ask() {  # ask PROMPT -> answer on stdout; works when the script itself is piped into bash
+can_ask() { { : < /dev/tty; } 2> /dev/null; }  # is there a terminal to ask in?
+ask() {  # ask PROMPT -> answer on stdout, failing at the end of input; works when the script itself is piped into bash
     local answer=""
-    if [ -r /dev/tty ]; then
-        read -r -p "$1" answer < /dev/tty || true
-    fi
+    read -r -p "$1" answer < /dev/tty || return 1
     printf '%s' "$answer"
 }
 
@@ -89,34 +94,230 @@ Ask for the NVIDIA driver to be updated."
 fi
 say "GPU: $(printf '%s\n' "$gpu_names" | sort | uniq -c | awk '{n = $1; $1 = ""; printf "%s%d x%s", sep, n, $0; sep = ", "}')"
 
-# Disk space: offer another folder when the home folder is too full.
+# ---------------------------------------------------------------- install folder
+# An update goes to the existing install. A first install asks for the folder, suggesting
+# DEFAULT_HOME; the folder typed is the install folder itself. FASTFIB_HOME skips the question.
 free_gb() {  # free GB on the filesystem holding $1 (or its nearest existing parent)
     local dir="$1"
     while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
     df -Pk "$dir" | awk 'NR == 2 {print int($4 / 1048576)}'
 }
-if [ ! -L "$FASTFIB_HOME/current" ]; then
-    while [ "$(free_gb "$FASTFIB_HOME")" -lt "$NEEDED_GB" ]; do
-        say ""
-        say "There is not enough free space for FastFIB in $FASTFIB_HOME"
-        say "(free: $(free_gb "$FASTFIB_HOME") GB, needed: $NEEDED_GB GB)."
-        choice="$(ask "Type another folder to install into (for example /data/$USER), or press Enter to cancel: ")"
-        [ -n "$choice" ] || fail "Not enough disk space. Free up at least $NEEDED_GB GB and run the install command again."
-        case "$choice" in
-            "~"*) choice="$HOME${choice#\~}" ;;
-        esac
-        case "$choice" in
-            /*) FASTFIB_HOME="${choice%/}/fastfib" ;;
-            *) say "Please type a full folder path starting with '/'." ;;
-        esac
+is_install() { [ -d "$1" ] && [ -f "$1/$INSTALL_MARKER" ]; }
+expand_path() {  # a typed path with a leading ~ expanded and trailing slashes removed
+    local path="$1"
+    # shellcheck disable=SC2088  # the typed text is matched, so its ~ must stay unexpanded
+    case "$path" in
+        "~") path="$HOME" ;;
+        "~/"*) path="$HOME/${path#\~/}" ;;
+    esac
+    while [ "${#path}" -gt 1 ] && [ "${path%/}" != "$path" ]; do path="${path%/}"; done
+    printf '%s' "$path"
+}
+nearest_existing() {  # $1, or its nearest parent that exists
+    local dir="$1"
+    while [ ! -e "$dir" ] && [ ! -L "$dir" ]; do dir="$(dirname "$dir")"; done
+    printf '%s' "$dir"
+}
+physical_path() {  # the full path $1 with the links in its existing part resolved; fails when that part is not an open-able folder
+    local base rest
+    base="$(nearest_existing "$1")"
+    [ -d "$base" ] || return 1
+    rest="${1#"$base"}"
+    rest="${rest#/}"
+    base="$(cd "$base" 2> /dev/null && pwd -P)" || return 1
+    if [ -z "$rest" ]; then
+        printf '%s' "$base"
+    elif [ "$base" = / ]; then
+        printf '/%s' "$rest"
+    else
+        printf '%s/%s' "$base" "$rest"
+    fi
+}
+home_problem() {  # why the folder $1 (a full path without links) cannot hold FastFIB; nothing when it can
+    local dir="$1" parent
+    case "$dir" in
+        *[!A-Za-z0-9._/+@,-]*)
+            echo "The folder path may contain only letters, digits and . _ - + @ , (no spaces or other signs): $dir"
+            return
+            ;;
+    esac
+    case "$dir/" in
+        */./* | */../*)
+            echo "Please type the folder path without '.' or '..' parts: $dir"
+            return
+            ;;
+    esac
+    if [ -e "$dir" ]; then
+        [ -d "$dir" ] || { echo "$dir is a file, not a folder."; return; }
+        { [ -r "$dir" ] && [ -w "$dir" ] && [ -x "$dir" ]; } || { echo "You cannot write to the folder $dir."; return; }
+        if ! is_install "$dir" && [ -n "$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+            echo "$dir already holds other files. FastFIB goes only into a new or empty folder, because removing FastFIB later deletes the whole folder."
+            return
+        fi
+    else
+        parent="$(nearest_existing "$dir")"
+        { [ -w "$parent" ] && [ -x "$parent" ]; } || { echo "You cannot create folders in $parent."; return; }
+    fi
+    if [ ! -L "$dir/current" ] && [ "$(free_gb "$dir")" -lt "$NEEDED_GB" ]; then
+        echo "There is not enough free space for FastFIB in $dir (free: $(free_gb "$dir") GB, needed: $NEEDED_GB GB)."
+    fi
+}
+prepare_home() {  # create the folder $1 (changeable by this user only), check that programs can run from it, mark it; nothing when that worked
+    local dir="$1" created="" probe
+    if [ ! -d "$dir" ]; then
+        created="$dir"
+        while [ ! -e "$(dirname "$created")" ]; do created="$(dirname "$created")"; done
+        mkdir -p "$dir" 2> /dev/null || { echo "Cannot create the folder $dir."; return; }
+    fi
+    if ! chmod 755 "$dir" 2> /dev/null; then
+        [ -z "$created" ] || rm -rf "$created"
+        echo "Cannot set the permissions of the folder $dir."
+        return
+    fi
+    # A disk mounted 'noexec' lets files be written but no program be run from them.
+    probe="$dir/.fastfib-run-test.$$"
+    if ! { printf '#!/bin/sh\nexit 0\n' > "$probe" && chmod 700 "$probe"; } 2> /dev/null; then
+        rm -f "$probe"
+        [ -z "$created" ] || rm -rf "$created"
+        echo "Cannot write to the folder $dir."
+        return
+    fi
+    if ! "$probe" 2> /dev/null; then
+        rm -f "$probe"
+        [ -z "$created" ] || rm -rf "$created"
+        echo "Programs cannot be run from $dir: its disk does not allow it (it is mounted 'noexec'). Choose a folder on another disk."
+        return
+    fi
+    rm -f "$probe"
+    [ -f "$dir/$INSTALL_MARKER" ] \
+        || printf 'FastFIB install folder: uninstalling FastFIB deletes this whole folder.\n' > "$dir/$INSTALL_MARKER" \
+        || echo "Cannot write to the folder $dir."
+}
+others_can_replace() {  # the first folder holding $1 in which someone else can rename or replace things; nothing when none
+    local dir me user stop=/ home info mode owner group
+    me="$(id -u)"
+    user="$(id -un)"
+    # Inside the home folder only the folders up to it count: whoever can replace those can replace everything in it.
+    home="$(cd "$HOME" 2> /dev/null && pwd -P)" || home=""
+    case "$1/" in "$home"/*) [ -z "$home" ] || stop="$home" ;; esac
+    dir="$(dirname "$1")"
+    while :; do
+        info="$(stat -c '%a %u %G' "$dir" 2> /dev/null)" || info=""
+        if [ -n "$info" ]; then
+            read -r mode owner group <<< "$info"
+            mode=$((8#$mode))
+            # A folder's owner can always rename what is in it; others can when they may write to it
+            # and it lacks the sticky bit. A group named after the user is taken as the user's own.
+            if { [ "$owner" != "$me" ] && [ "$owner" != 0 ]; } \
+                || { [ $((mode & 01000)) = 0 ] \
+                    && { [ $((mode & 02)) != 0 ] || { [ $((mode & 020)) != 0 ] && [ "$group" != "$user" ]; }; }; }; then
+                printf '%s' "$dir"
+                return 0
+            fi
+        fi
+        { [ "$dir" != "$stop" ] && [ "$dir" != / ]; } || return 0
+        dir="$(dirname "$dir")"
     done
+}
+risk_note() {
+    say ""
+    say "Note: other people can rename or replace what is inside $1."
+    say "Someone could use that to swap FastFIB for a program that would then run under your account."
+    say "A folder that only you can change, such as one in your home folder, is safer."
+}
+installed_home() {  # the folder of an existing install: the one ~/.local/bin/fastfib starts, else the suggested one
+    local target
+    target="$(readlink "$HOME/.local/bin/fastfib" 2> /dev/null)" || target=""
+    case "$target" in
+        /*/bin/fastfib)
+            if is_install "${target%/bin/fastfib}"; then
+                printf '%s' "${target%/bin/fastfib}"
+                return 0
+            fi
+            ;;
+    esac
+    is_install "$DEFAULT_HOME" || return 1
+    printf '%s' "$DEFAULT_HOME"
+}
+choose_home() {  # first install, asked in the terminal: sets FASTFIB_HOME to the folder typed (or the suggested one)
+    local choice dir problem risky answer
+    say ""
+    say "Where should FastFIB be installed? It needs about $NEEDED_GB GB."
+    say "FastFIB goes into exactly the folder you type, which must be new or empty:"
+    say "removing FastFIB later deletes that whole folder."
+    while :; do
+        choice="$(ask "Install folder (press Enter for $DEFAULT_HOME): ")" \
+            || fail "No install folder was chosen, so nothing was installed."
+        dir="$(expand_path "${choice:-$DEFAULT_HOME}")"
+        case "$dir" in
+            /*) ;;
+            *)
+                say "Please type a full folder path starting with '/' (or '~/')."
+                continue
+                ;;
+        esac
+        if ! dir="$(physical_path "$dir")"; then
+            say "That folder cannot be used: part of its path is a file, a broken link or a folder you cannot open."
+            continue
+        fi
+        problem="$(home_problem "$dir")"
+        if [ -n "$problem" ]; then
+            say "$problem"
+            continue
+        fi
+        risky="$(others_can_replace "$dir")"
+        if [ -n "$risky" ]; then
+            risk_note "$risky"
+            answer="$(ask "Press Enter to install there anyway, or type n to choose another folder: ")" \
+                || fail "No install folder was chosen, so nothing was installed."
+            case "$answer" in
+                [nN]*) continue ;;
+            esac
+        fi
+        problem="$(prepare_home "$dir")"
+        if [ -n "$problem" ]; then
+            say "$problem"
+            continue
+        fi
+        FASTFIB_HOME="$dir"
+        return 0
+    done
+}
+
+home=""
+if [ -n "${FASTFIB_HOME:-}" ]; then
+    home="$(expand_path "$FASTFIB_HOME")"
+elif existing="$(installed_home)"; then
+    home="$existing"
+elif can_ask; then
+    choose_home
+else
+    home="$DEFAULT_HOME"
 fi
-mkdir -p "$FASTFIB_HOME" || fail "Cannot create the folder $FASTFIB_HOME"
-FASTFIB_HOME="$(cd "$FASTFIB_HOME" && pwd -P)"
-case "$FASTFIB_HOME" in
-    *[[:space:]]*) fail "The install folder must not contain spaces: $FASTFIB_HOME" ;;
-esac
+if [ -n "$home" ]; then
+    case "$home" in
+        /*) ;;
+        *) fail "The install folder must be a full path starting with '/': $home" ;;
+    esac
+    resolved="$(physical_path "$home")" \
+        || fail "The install folder $home cannot be used: part of its path is a file, a broken link or a folder you cannot open."
+    problem="$(home_problem "$resolved")"
+    [ -z "$problem" ] || fail "$problem"
+    if [ ! -L "$resolved/current" ]; then
+        risky="$(others_can_replace "$resolved")"
+        [ -z "$risky" ] || risk_note "$risky"
+    fi
+    problem="$(prepare_home "$resolved")"
+    [ -z "$problem" ] || fail "$problem"
+    FASTFIB_HOME="$resolved"
+fi
 say "Install folder: $FASTFIB_HOME"
+
+# One installer at a time per folder, also across computers that share it (on a network drive).
+mkdir -p "$FASTFIB_HOME/state"
+exec 7<> "$FASTFIB_HOME/state/installer.lock"
+flock -n 7 || fail "FastFIB is already being installed or updated in $FASTFIB_HOME, on this or another computer.
+Wait for that to finish, then try again."
 
 # ---------------------------------------------------------------- version
 step "Finding the FastFIB version to install"
@@ -262,16 +463,18 @@ ln -s "$models_dir" "$release_dir/fastfib/models"
 # installed and passed its checks, so a failed update leaves the current version in place.
 ln -sfn "releases/$version" "$FASTFIB_HOME/current.new"
 mv -T "$FASTFIB_HOME/current.new" "$FASTFIB_HOME/current"
-# Remove the other versions, unless FastFIB is running from one of them (an update
-# started by the launcher, or an open FastFIB window): deleting files in use fails on
-# network home folders and breaks the running copy. The launcher removes them when it
-# next starts.
-mkdir -p "$FASTFIB_HOME/state"
-if (exec 8> "$FASTFIB_HOME/state/launcher.lock" && flock -n 8); then
+# Remove the other versions, unless FastFIB is running from one of them on this or another
+# computer that shares this folder (an update started by the launcher, or an open FastFIB
+# window): every running launcher holds state/running.lock shared, so the exclusive lock is
+# free only when none runs. Deleting files in use fails on network home folders and breaks
+# the running copy. The launcher removes them when it next starts.
+(
+    exec 8<> "$FASTFIB_HOME/state/running.lock"
+    flock -x -n 8 || exit 0
     for old in "$FASTFIB_HOME"/releases/*; do
         [ "$(basename "$old")" = "$version" ] || rm -rf "$old" 2> /dev/null || true
     done
-fi
+)
 
 # ---------------------------------------------------------------- shortcuts
 step "Adding FastFIB to the app menu and desktop"
@@ -283,8 +486,14 @@ exec "\$FASTFIB_HOME/current/packaging/linux/fastfib-launcher" "\$@"
 EOF
 chmod +x "$FASTFIB_HOME/bin/fastfib"
 
+# The link is also how a later run of the install command finds this install folder.
 mkdir -p "$HOME/.local/bin"
-ln -sfn "$FASTFIB_HOME/bin/fastfib" "$HOME/.local/bin/fastfib"
+link_note=""
+if [ -e "$HOME/.local/bin/fastfib" ] && [ ! -L "$HOME/.local/bin/fastfib" ]; then
+    link_note="$HOME/.local/bin/fastfib is another program and was left as it is. To update or remove FastFIB, use $FASTFIB_HOME/bin/fastfib."
+else
+    ln -sfn "$FASTFIB_HOME/bin/fastfib" "$HOME/.local/bin/fastfib"
+fi
 
 icon_dir="$DATA_HOME/icons/hicolor/scalable/apps"
 mkdir -p "$icon_dir"
@@ -333,6 +542,7 @@ fi
 step "FastFIB $version is installed"
 say "Open it from the FastFIB icon on the desktop, in the dock, or by searching for 'FastFIB' in the app menu."
 [ -z "$desktop_note" ] || say "$desktop_note"
+[ -z "$link_note" ] || say "$link_note"
 }
 
 main "$@"

@@ -20,7 +20,15 @@ import GpuSelection, { parseGpuInput, useGpuInput } from "../components/GpuSelec
 import ServerDirectoryPicker from "../components/ServerDirectoryPicker";
 import { axisNames, parseAxes } from "../lib/axes";
 import { formatXyz } from "../lib/format";
-import { isSafeSaveToName, parentPath, pathBasename, resolvedPath, uniqueName } from "../lib/paths";
+import {
+  isSafeSaveToName,
+  parentPath,
+  pathBasename,
+  quotedName,
+  RECORDS_DIR,
+  resolvedPath,
+  uniqueName,
+} from "../lib/paths";
 import { AdvancedOptions } from "../patterns/AdvancedOptions";
 import { DETECTOR_LABELS, DetectorSetsInput, detectorSetTitle } from "../patterns/DatasetSelection";
 import type { DetectorRole } from "../patterns/DatasetSelection";
@@ -81,12 +89,8 @@ function describeCheckpoint(info: DenoiseCheckpointInfo): string {
   ].join(" · ");
 }
 
-function defaultOutputNames(
-  validation: ValidateDenoiseDatasetsResponse,
-  metadataOutputName: string,
-  dimension: DenoiseDimension,
-) {
-  const seen = new Set<string>([metadataOutputName]);
+function defaultOutputNames(validation: ValidateDenoiseDatasetsResponse, dimension: DenoiseDimension) {
+  const seen = new Set<string>([RECORDS_DIR]);
   return validation.pairs.map((pair, idx) => {
     const primaryPath = resolvedPath(pair.primary);
     const primaryBase = pathBasename(primaryPath) || `primary_${idx + 1}`;
@@ -145,7 +149,6 @@ export default function DenoisePage() {
   const [pickerOpenFor, setPickerOpenFor] = useState<PickerTarget | null>(null);
 
   const [saveDirPickerOpen, setSaveDirPickerOpen] = useState(false);
-  const [metadataOutputName, setMetadataOutputName] = useState("fastfib");
   const [outputNames, setOutputNames] = useState<string[]>([]);
   const [dimension, setDimension] = useState<DenoiseDimension>("3d");
   const [modelSource, setModelSource] = useState<DenoiseModelSource>("bundled");
@@ -170,6 +173,7 @@ export default function DenoisePage() {
   const [outputBits, setOutputBits] = useState<"8" | "16">("8");
   const [compress, setCompress] = useState(false);
   const [useCompile, setUseCompile] = useState(true);
+  const [deleteDataset, setDeleteDataset] = useState(true);
   // The Advanced defaults of 2D and of 3D, from the server's Denoise templates.
   const [presets, setPresets] = useState<Record<DenoiseDimension, AdvancedPreset> | null>(null);
   const [presetsError, setPresetsError] = useState<string | null>(null);
@@ -325,9 +329,8 @@ export default function DenoisePage() {
     // Before the templates are read there is nothing to apply; they are applied when they arrive.
     if (presets) applyBatchPreset(presets[modelDimension]);
     if (validation.data?.valid) {
-      const metadataName = metadataOutputName.trim() || "fastfib";
-      const before = defaultOutputNames(validation.data, metadataName, appliedDimension);
-      const after = defaultOutputNames(validation.data, metadataName, modelDimension);
+      const before = defaultOutputNames(validation.data, appliedDimension);
+      const after = defaultOutputNames(validation.data, modelDimension);
       setOutputNames((names) => names.map((name, idx) => (name === before[idx] ? after[idx] : name)));
     }
     setAppliedDimension(modelDimension);
@@ -365,6 +368,7 @@ export default function DenoisePage() {
   const advancedDefaults = presets ? presets[appliedDimension] : EMPTY_PRESET;
   const advancedIsDefault =
     useCompile &&
+    deleteDataset &&
     baseFinetuneBatchSize === advancedDefaults.baseBatch &&
     baseFinetuneIterations === advancedDefaults.baseIterations &&
     deblurFinetuneBatchSize === advancedDefaults.deblurBatch &&
@@ -374,6 +378,7 @@ export default function DenoisePage() {
     upperQuantile === advancedDefaults.upperQuantile;
   const restoreAdvancedDefaults = () => {
     setUseCompile(true);
+    setDeleteDataset(true);
     setBaseFinetuneBatchSize(advancedDefaults.baseBatch);
     setBaseFinetuneIterations(advancedDefaults.baseIterations);
     setDeblurFinetuneBatchSize(advancedDefaults.deblurBatch);
@@ -405,8 +410,7 @@ export default function DenoisePage() {
         ),
       (data) => {
         setPickerOpenFor(null);
-        if (data.valid)
-          setOutputNames(defaultOutputNames(data, metadataOutputName.trim() || "fastfib", appliedDimension));
+        if (data.valid) setOutputNames(defaultOutputNames(data, appliedDimension));
         void gpus.refresh();
       },
     );
@@ -419,13 +423,8 @@ export default function DenoisePage() {
       return null;
     }
     const dir = effectiveSaveDir.trim();
-    const metadataName = metadataOutputName.trim();
     if (!dir) {
       setRunError("Choose a save directory before running Denoise.");
-      return null;
-    }
-    if (!isSafeSaveToName(metadataName)) {
-      setRunError(`Invalid fastFIB metadata folder name: ${metadataName ? JSON.stringify(metadataName) : "empty"}.`);
       return null;
     }
     const selectedCheckpoint = checkpointPath.trim();
@@ -451,11 +450,11 @@ export default function DenoisePage() {
       strength = parsed;
     }
 
-    const seenNames = new Set<string>([metadataName]);
+    const seenNames = new Set<string>();
     const checkOutputName = (nameValue: string | undefined, label: string): string | null => {
       const name = (nameValue ?? "").trim();
       if (!isSafeSaveToName(name)) {
-        setRunError(`Invalid ${label}: ${name ? JSON.stringify(name) : "empty"}.`);
+        setRunError(`Invalid ${label}: ${quotedName(name)}.`);
         return null;
       }
       if (seenNames.has(name)) {
@@ -526,7 +525,6 @@ export default function DenoisePage() {
 
     return {
       saveDir: dir,
-      metadataOutputName: metadataName,
       pairs: payloadPairs,
       modelSource,
       bundledModel: custom ? undefined : selectedBundled?.id,
@@ -544,6 +542,7 @@ export default function DenoisePage() {
       deblurFinetuneIterations: deblurIterations,
       inferenceBatchSize: infBatch,
       inferenceQuantiles,
+      deleteDataset,
       overwrite: false,
     };
   };
@@ -818,14 +817,6 @@ export default function DenoisePage() {
 
               <OutputMap
                 rows={[
-                  {
-                    key: "metadata",
-                    source: "FastFIB metadata",
-                    value: metadataOutputName,
-                    label: "Metadata output folder",
-                    disabled: runBusy,
-                    onChange: setMetadataOutputName,
-                  },
                   ...validation.data.pairs.map((pair, idx) => ({
                     key: `denoise-${pair.index}`,
                     source: `${resolvedPath(pair.primary)} denoised`,
@@ -974,6 +965,18 @@ export default function DenoisePage() {
                           onChange={(event) => setUpperQuantile(event.target.value)}
                         />
                       </Field>
+                    </div>
+                  </section>
+                  <section className={workflowStyles.advancedGroup} aria-label="Denoise run files options">
+                    <div className={workflowStyles.groupTitle}>Run files</div>
+                    <div className={workflowStyles.controlGrid}>
+                      <Checkbox
+                        label="Delete preprocessed dataset at the end"
+                        explanation="Once every output is written, delete the data prepared for this run (fastfib/<first output>/denoise/dataset); it is not used again and takes much disk space."
+                        checked={deleteDataset}
+                        disabled={runBusy}
+                        onChange={(event) => setDeleteDataset(event.target.checked)}
+                      />
                     </div>
                   </section>
                 </div>

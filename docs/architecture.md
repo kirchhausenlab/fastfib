@@ -74,8 +74,8 @@ File operations resolve paths against configured filesystem roots, validate
 outputs, and require explicit overwrite choices. No job writes an output that is,
 contains or lies inside one of its input folders, since overwriting it would
 delete input data. Overwriting deletes only what the same operation wrote: a
-Save ROI or Denoise output and a command-line run folder carry a
-`.fastfib-output` marker naming the operation (`fastfib.outputs`), an
+Save ROI or Denoise output, a command-line run folder and the record of an
+output carry a `.fastfib-output` marker naming the operation (`fastfib.outputs`), an
 alignment output its `.fastfib-alignment` file, a Pretrain run its
 `pretrain_config.yaml`, a Neuroglancer dataset its manifest. Any other
 non-empty folder at an output's place is refused, before the overwrite
@@ -83,6 +83,39 @@ question is asked. Save ROI always copies; it never links an output to its
 source. See
 [server configuration](../apps/server/README.md#configuration) and
 [Neuroglancer publication behavior](reference/neuroglancer.md#publication-and-serving).
+
+## Records of outputs
+
+Each output folder that Preprocess, Align or Denoise writes in a save folder has
+a record folder of the same name in that save folder's `fastfib/`
+([`fastfib_server.records`](../apps/server/fastfib_server/records.py)), so
+`fastfib` is not a valid output name. An output and its record are replaced
+together, with the same overwrite question. The question also lists a record
+whose output folder is gone. Records are FastFIB folders like any other output:
+they carry a `.fastfib-output` marker, and any other folder in `fastfib/` is
+refused. `fastfib/` itself must be a real folder, not a link.
+
+| Job | Record of each output |
+| --- | --- |
+| Preprocess | `roi.txt` (the output folder holds only its slices and marker) |
+| Align | `alignment/`: the run (`run.json`, `status.json`, checkpoints, logs) |
+| Denoise | `denoise/`: settings, `manifest.yaml`, prepared data, fine-tuned model, compile cache; `inference_config.yaml` and `inference/` of that output |
+
+Files that a job shares between its outputs (`alignment/`, `denoise/`) are in
+the record of its first output; the records of the other outputs link to them
+with relative symbolic links. When a record is replaced while other records
+link into it, the files they link to first move into the first of those records,
+the rest are relinked to it, and `MOVED.txt` there says where they came from
+(paths written inside those files still name the old place). Renaming outputs or
+records by hand breaks this correspondence.
+
+Denoise deletes the prepared data (`denoise/dataset/`) once every output is
+written, unless "Delete preprocessed dataset at the end" is off; a deletion
+that fails leaves a warning on the finished job. A failed or stopped run keeps
+it.
+
+Pretrain writes its run folder as the output itself, and Neuroglancer writes to
+its library; neither has a record.
 
 ## Further detail
 

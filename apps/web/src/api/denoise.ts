@@ -110,7 +110,6 @@ export async function inspectDenoiseCheckpoint(
 /** Queue a Denoise job; a ConflictsError<DenoiseConflict> asks to confirm replacing outputs. */
 export async function startDenoiseJob(payload: {
   saveDir: string;
-  metadataOutputName: string;
   pairs: Array<{
     primaryDir: string;
     /** Absent: denoise with an existing model only (no fine-tuning). */
@@ -136,13 +135,14 @@ export async function startDenoiseJob(payload: {
   deblurFinetuneIterations: number;
   inferenceBatchSize: number;
   inferenceQuantiles: [number, number];
+  /** Delete the prepared data (the record's denoise/dataset/) once every output is written. */
+  deleteDataset: boolean;
   overwrite: boolean;
 }): Promise<void> {
   await request("/api/jobs/denoise/start?queue=true", "Start Denoise failed", {
     conflicts: true,
     body: {
       save_dir: payload.saveDir,
-      metadata_output_name: payload.metadataOutputName,
       pairs: payload.pairs.map((pair) => ({
         primary_dir: pair.primaryDir,
         secondary_dir: pair.secondaryDir ?? null,
@@ -164,6 +164,7 @@ export async function startDenoiseJob(payload: {
       deblur_finetune_iterations: payload.deblurFinetuneIterations,
       inference_batch_size: payload.inferenceBatchSize,
       inference_quantiles: payload.inferenceQuantiles,
+      delete_dataset: payload.deleteDataset,
       overwrite: payload.overwrite,
     },
   });

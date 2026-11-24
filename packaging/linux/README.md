@@ -10,7 +10,7 @@ wget -nv -O- https://github.com/kirchhausenlab/fastfib/releases/latest/download/
 
 | File | Role |
 | --- | --- |
-| [install.sh](install.sh) | Checks the computer, downloads a release, builds its environment with uv, tests the GPU, downloads the trained models, adds shortcuts. Also performs updates. |
+| [install.sh](install.sh) | Checks the computer, chooses the install folder, downloads a release, builds its environment with uv, tests the GPU, downloads the trained models, adds shortcuts. Also performs updates. |
 | [models.sha256](models.sha256) | The trained models a release uses: path under the models URL and SHA-256 of each file |
 | [../fetch-models.sh](../fetch-models.sh) | Downloads those models into a development checkout (`fastfib/models/`), with the same checksum checks |
 | [fastfib-launcher](fastfib-launcher) | Run by the icon: offers updates, starts the server on localhost with an access token, opens the browser, stops everything when its window closes. |
@@ -33,22 +33,46 @@ new version the next time they start. Each release installs exactly the root
 local packages: a `.pth` file puts `fastfib/src` and `apps/server` on the path
 instead, because building them with setuptools fails on NFS home folders.
 
+## Install folder
+
+An update goes to the existing install: the one `~/.local/bin/fastfib` links to,
+else `~/.local/share/fastfib` when that is an install. A first install asks for the
+folder in the terminal, suggesting `~/.local/share/fastfib` (`$XDG_DATA_HOME/fastfib`);
+Enter accepts it. The folder typed is the install folder itself, not a parent of it.
+Without a terminal the suggested folder is used, and `FASTFIB_HOME=<folder>` before
+`bash` skips the question. The installer accepts a folder only when:
+
+- it is missing, empty, or an install: the installer writes `.fastfib-install` into it
+  before anything else, so an interrupted first install is picked up again. Uninstalling
+  deletes the whole folder, so a folder holding anything else is refused; uninstall
+  itself refuses a folder without that file.
+- its full path (links resolved) has only letters, digits and `. _ - + @ ,`, since the
+  path is written into the wrapper and the desktop entry.
+- it has 12 GB free (a first install) and programs can run from it: a disk mounted
+  `noexec` is found by running a small test script there, before anything is downloaded.
+
+The folder is made `755` and the installer runs with umask `022`, so only the user can
+change the code FastFIB runs. It warns, without refusing, when someone else can rename
+things in a folder above the install folder (another owner, or group/world write without
+the sticky bit), because they could then swap in other code; inside the home folder only
+the folders up to the home folder are checked. A group named after the user counts as
+the user's own. One installer runs at a time per install folder (`state/installer.lock`).
+
 ## What an install contains
 
 | Path | Contents |
 | --- | --- |
-| `~/.local/share/fastfib/` (`FASTFIB_HOME`) | `releases/<tag>/` (source, built UI, `.venv`; its `fastfib/models` links to `models/`), `current` symlink, `models/`, `uv/`, `python/`, `cache/`, `logs/`, `state/`, `bin/fastfib` wrapper |
+| Install folder (`FASTFIB_HOME`; default `~/.local/share/fastfib/`) | `.fastfib-install`, `releases/<tag>/` (source, built UI, `.venv`; its `fastfib/models` links to `models/`), `current` symlink, `models/`, `uv/`, `python/`, `cache/`, `logs/`, `state/`, `bin/fastfib` wrapper |
 | `~/.local/share/applications/fastfib.desktop` | App-menu entry. It runs the launcher without a terminal; the launcher opens its own terminal window (status display; closing it stops FastFIB), trying the desktop's terminal and then common ones, and logs attempts to `logs/launcher.log` |
 | Desktop folder `fastfib.desktop` | Desktop icon, marked trusted with `gio` for Ubuntu's desktop and Xfce |
 | GNOME dock | Pinned on first install only |
-| `~/.local/bin/fastfib` | Command for `fastfib update`, `fastfib uninstall`, `fastfib version` |
+| `~/.local/bin/fastfib` | Link to `bin/fastfib`: command for `fastfib update`, `fastfib uninstall`, `fastfib version`, and how a later run of the installer finds the install. A file of that name that is not a link is left alone. |
 | `~/FastFIB/neuroglancer/` | Default Neuroglancer library; kept by uninstall. Not created on a Kirchhausen lab machine, where the lab's shared library is the default (see [Neuroglancer](../../docs/reference/neuroglancer.md#configuration-and-cli)) |
 
 About 8 GB per install, plus 0.9 GB of trained models. Only the current release is kept: an update switches to the new
 release after it installs and passes its checks, then deletes the others. The uv cache
 shares its files with the environment through hard links, so it costs no extra space
 and lets an update reuse unchanged packages instead of downloading them again.
-If the home folder has under 12 GB free, the installer asks for another folder.
 An update with under 2 GB free stops before downloading; the installed version is kept.
 
 The launcher runs the server with `FASTFIB_FS_ROOTS=/`: it is reachable only from
@@ -56,11 +80,26 @@ this computer and only with the token, and it can read what the user can read.
 See the [server configuration](../../apps/server/README.md#configuration).
 
 The launcher starts the server on the port of the previous start when that port
-is free (`state/port`), otherwise on a free one that it then remembers. The
+is free (`state/hosts/<computer>/port`), otherwise on a free one that it then remembers. The
 browser stores a site's settings per address, port included, so the folder
 bookmarks and the theme survive from one start to the next. `state/` and
 `logs/` are readable by the user only, and the token is removed from the
 addresses in the server log.
+
+An install folder on a network drive (a network home folder, for example) is
+shared by every computer that mounts it, and each of them can run its own
+FastFIB at the same time. What belongs to one computer's FastFIB is kept per
+computer in `state/hosts/<computer>/` (the computer's name from `uname -n`):
+its address, port, the lock that makes a second start open the running FastFIB,
+and the update note. Server logs are named `logs/fastfib-<computer>-<time>.log`;
+`logs/launcher.log` lines carry the computer's name. Every running launcher, and
+the server it started, holds `state/running.lock` shared; deleting installed files
+needs it exclusively. Old versions are therefore removed only while FastFIB runs
+on no other computer (the next start removes them otherwise), and uninstalling
+refuses while FastFIB runs anywhere or an installer is at work. Updating is
+refused only while FastFIB runs on the same computer: another computer keeps
+running its version until it restarts. A server started directly with
+`fastfib-server` uses none of these files.
 
 ## Trained models
 
@@ -94,4 +133,5 @@ the new models. A development checkout fetches the published models with
 `FASTFIB_MODELS_URL` the installer at another models host. Serve a folder laid
 out as `latest/download/{VERSION,install.sh}` and `download/<tag>/{install.sh,fastfib-<tag>.tar.gz,.sha256}`
 with `python3 -m http.server`, then run the installer with a throwaway `HOME` and a
-stub `gsettings` on `PATH` so the real desktop and dock are untouched.
+stub `gsettings` on `PATH` so the real desktop and dock are untouched. A stub `uname` that prints another name for `-n`
+makes a launcher act as a second computer sharing the install folder.

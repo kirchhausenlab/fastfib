@@ -7,7 +7,7 @@ import type { PretrainConflict, PretrainSettings, StartPretrainPayload } from ".
 import GpuSelection, { parseGpuInput, useGpuInput } from "../components/GpuSelection";
 import ServerDirectoryPicker from "../components/ServerDirectoryPicker";
 import { axisNames, emptyAxes, parseAxes } from "../lib/axes";
-import { isSafeSaveToName, parentPath, resolvedPath } from "../lib/paths";
+import { isSafeSaveToName, parentPath, quotedName, resolvedPath } from "../lib/paths";
 import { AdvancedOptions } from "../patterns/AdvancedOptions";
 import { DETECTOR_LABELS, DetectorSetsInput } from "../patterns/DatasetSelection";
 import type { DetectorRole } from "../patterns/DatasetSelection";
@@ -177,7 +177,7 @@ export default function PretrainPage() {
               : !effectiveSaveDir.trim()
                 ? "Choose a save directory."
                 : !isSafeSaveToName(effectiveModelName.trim())
-                  ? `Invalid model folder name: ${JSON.stringify(effectiveModelName)}.`
+                  ? `Invalid model folder name: ${quotedName(effectiveModelName)}.`
                   : null;
 
   const listOf = (kind: ListKind) => lists[kind].sets;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import ServerDirectoryPicker from "../components/ServerDirectoryPicker";
 import { clampInt } from "../lib/format";
-import { isSafeSaveToName, pathBasename, resolvedPath } from "../lib/paths";
+import { isSafeSaveToName, pathBasename, quotedName, resolvedPath } from "../lib/paths";
 import PreprocessCropWidget from "../components/PreprocessCropWidget";
 import type { Bbox2d, CropBounds, U8GrayImage } from "../components/PreprocessCropWidget";
 import RangeSlider from "../components/RangeSlider";
@@ -563,7 +563,7 @@ export default function PreprocessPage() {
 
     const invalid = plannedDatasets.find((dataset) => !isSafeSaveToName(dataset.saveTo));
     if (invalid) {
-      setSaveRoiError(`Invalid "Save to" name: ${invalid.saveTo ? JSON.stringify(invalid.saveTo) : "empty"}.`);
+      setSaveRoiError(`Invalid "Save to" name: ${quotedName(invalid.saveTo)}.`);
       return null;
     }
 

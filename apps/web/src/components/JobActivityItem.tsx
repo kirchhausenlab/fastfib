@@ -175,6 +175,17 @@ export default function JobActivityItem({
         </Alert>
       ) : null}
 
+      {job.type === "denoise" && job.warnings.length > 0 ? (
+        <Alert tone="warning">
+          Finished with warnings:
+          <ul className={styles.warningList}>
+            {job.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </Alert>
+      ) : null}
+
       <details className={styles.details}>
         <summary>Details</summary>
         <pre>{details.join("\n")}</pre>
@@ -297,7 +308,8 @@ function getJobDetails(job: JobSummary, doneText: string, pctValue: number): str
       `Deblur: ${job.deblur && job.deblurStrength ? `strength ${formatAxes(job.deblurStrength)}` : "off"}`,
       `Saved as: ${job.outputBits}-bit${job.compress ? ", compressed" : ""}`,
       `GPUs: ${job.gpuIndices.join(", ")}`,
-      `Run artifacts: ${job.workDir}`,
+      `Shared run files: ${job.workDir}`,
+      `Preprocessed dataset: ${job.datasetDeleted ? "deleted" : job.deleteDataset ? "deleted at the end" : "kept"}`,
       `Final checkpoint: ${job.finalCheckpointPath}`,
       ...(job.checkpointPath ? [`Selected checkpoint: ${job.checkpointPath}`] : []),
       ...job.pairs.map(

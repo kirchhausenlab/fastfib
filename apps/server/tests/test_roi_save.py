@@ -87,9 +87,12 @@ class RoiSavePlanTests(unittest.TestCase):
             # Planning makes no folder: the save does, once its checks have passed.
             self.assertFalse(plan.output_dir.exists())
             plan.output_dir.mkdir()
+            record_dir = root / "save" / "fastfib" / "out"
+            record_dir.mkdir(parents=True)
 
             roi_save.write_roi_metadata_txt(
                 plan,
+                record_dir,
                 roi=roi,
                 invert_lut=False,
                 copy_metadata_risky=False,
@@ -99,7 +102,9 @@ class RoiSavePlanTests(unittest.TestCase):
                 workers_used=2,
                 elapsed_ms=123,
             )
-            payload = json.loads((plan.output_dir / "roi.txt").read_text(encoding="utf-8"))
+            # In the record, not among the output's slices.
+            self.assertFalse((plan.output_dir / "roi.txt").exists())
+            payload = json.loads((record_dir / "roi.txt").read_text(encoding="utf-8"))
             self.assertEqual(payload["save_to"], "out")
             self.assertEqual(payload["workers_used"], 2)
             self.assertEqual(payload["interpolate_x"], 1.0)
@@ -409,6 +414,48 @@ class RoiSaveExecutionTests(unittest.TestCase):
             )
 
             np.testing.assert_array_equal(tifffile.imread(plan.output_dir / "000.tif"), source[1:7, 1:7])
+
+
+class CopiedSliceTests(unittest.TestCase):
+    def test_a_copied_slice_keeps_the_source_times_but_gets_new_file_permissions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src"
+            src.mkdir()
+            source_file = src / "000.tif"
+            tifffile.imwrite(source_file, np.arange(64, dtype=np.uint8).reshape(8, 8))
+            os.utime(source_file, (1_000_000_000, 1_000_000_000))
+            source_file.chmod(0o440)
+            (root / "save").mkdir()
+            roi = roi_save.RoiBounds(x0=0, x1=8, y0=0, y1=8, z0=0, z1=1)
+            plan = roi_save.build_save_plans(
+                [(src, "out")],
+                save_dir=root / "save",
+                roi=roi,
+                invert_lut=False,
+                overwrite=False,
+                round_down_shapes=False,
+                copy_metadata_risky=False,
+                mask_cval=255,
+            )[0]
+            umask = os.umask(0o002)
+            try:
+                roi_save.save_roi_fast(
+                    [plan],
+                    roi=roi,
+                    invert_lut=False,
+                    mask_cval=255,
+                    added_padding=0,
+                    stop_event=threading.Event(),
+                    max_workers=1,
+                )
+            finally:
+                os.umask(umask)
+            copied = plan.output_dir / "000.tif"
+            self.assertEqual(copied.read_bytes(), source_file.read_bytes())
+            self.assertEqual(copied.stat().st_mtime, 1_000_000_000)
+            # Writable by the group under umask 002 (and by everyone under the server's --world-writable).
+            self.assertEqual(copied.stat().st_mode & 0o777, 0o664)
 
 
 def _save(source: np.ndarray, **options) -> tuple[np.ndarray, roi_save.RoiSaveResult, roi_save.DatasetSavePlan]:

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 
+from fastfib.outputs import claim_output, marked_kind
 from fastfib_server import alignment_settings, jobs_api
 from fastfib_server.fs_roots import FsRoots
 
@@ -53,7 +54,6 @@ class AlignJobTests(unittest.TestCase):
     def start(self, options: dict | None = None, pair: dict | None = None, **changes):
         payload = {
             "save_dir": str(self.root / "save"),
-            "metadata_output_name": "fastfib",
             "pairs": [
                 {
                     "primary_dir": str(self.root / "InLens"),
@@ -97,7 +97,10 @@ class AlignJobTests(unittest.TestCase):
         job = self.job(self.start(options={"z_nm": 4.5}))
         pair = job.pairs[0]
         save = self.root / "save"
-        self.assertEqual(pair["run_dir"], str(save / "fastfib" / "alignment" / "InLens_aligned"))
+        self.assertEqual(pair["run_dir"], str(save / "fastfib" / "InLens_aligned" / "alignment"))
+        self.assertEqual(
+            pair["record_dirs"], [str(save / "fastfib" / name) for name in ("InLens_aligned", "ESB_aligned")]
+        )
         cmd = jobs_api._align_command(job, pair)
         self.assertEqual(cmd[1:3], ["-m", "fastfib.commands.align"])
         self.assertEqual(_flag(cmd, "--primary"), str(self.root / "InLens"))
@@ -132,6 +135,12 @@ class AlignJobTests(unittest.TestCase):
         ) as process:
             jobs_api._run_align_job(job)
         self.assertEqual(job.status, "completed", job.error)
+        # Each output has a record; the run is in the first one, and the other links to it.
+        self.assertEqual(marked_kind(save / "fastfib" / "InLens_aligned"), "record")
+        self.assertEqual(marked_kind(save / "fastfib" / "ESB_aligned"), "record")
+        link = save / "fastfib" / "ESB_aligned" / "alignment"
+        self.assertEqual(os.readlink(link), "../InLens_aligned/alignment")
+        self.assertTrue((link / "status.json").is_file())
         # Unmatched pairs do not fail the job; the run's warnings are listed with it.
         self.assertEqual(job.warnings, {"unresolved_rigid": 2})
         env = process.call_args.args[3]
@@ -192,7 +201,7 @@ class AlignJobTests(unittest.TestCase):
         self.assertEqual(_flag(cmd, "--align-with"), "primary")
         self.assertEqual(_flag(cmd, "--write"), "secondary")
         self.assertNotIn("--output-primary", cmd)
-        self.assertEqual(job.pairs[0]["run_dir"], str(self.root / "save" / "fastfib" / "alignment" / "ESB_aligned"))
+        self.assertEqual(job.pairs[0]["run_dir"], str(self.root / "save" / "fastfib" / "ESB_aligned" / "alignment"))
 
     def test_any_pixel_size_and_the_fine_fit_choice(self) -> None:
         job = self.job(self.start(options={"xy_nm": 2.5, "z_nm": 4, "fine_fit": True}))
@@ -235,7 +244,7 @@ class AlignJobTests(unittest.TestCase):
                 "Set 2 has no secondary detector, but set 1 does.",
             ),
             ({"pair": {"secondary_output_name": "InLens_aligned"}}, "Duplicate"),
-            ({"pair": {"primary_output_name": "fastfib"}}, "Duplicate"),
+            ({"pair": {"primary_output_name": "fastfib"}}, "invalid output folder name"),
         ]
         for changes, message in cases:
             with self.subTest(message=message), self.assertRaises(HTTPException) as raised:
@@ -247,14 +256,43 @@ class AlignJobTests(unittest.TestCase):
             self.assertIn(message, raised.exception.detail)
 
     def test_existing_outputs_need_consent(self) -> None:
-        (self.root / "save" / "ESB_aligned").mkdir()
-        (self.root / "save" / "fastfib" / "alignment" / "InLens_aligned").mkdir(parents=True)
+        save = self.root / "save"
+        (save / "ESB_aligned").mkdir()
+        # A record whose output is gone is listed too: the new output replaces it.
+        claim_output(save / "fastfib" / "InLens_aligned", "record")
         response = self.start()
         self.assertEqual(response.status_code, 409)
-        kinds = sorted(c["kind"] for c in json.loads(response.body)["conflicts"])
-        self.assertEqual(kinds, ["aligned", "alignment_metadata"])
+        conflicts = sorted((c["kind"], c["outputName"]) for c in json.loads(response.body)["conflicts"])
+        self.assertEqual(conflicts, [("aligned", "ESB_aligned"), ("record", "fastfib/InLens_aligned")])
         replaced = self.job(self.start(overwrite=True))
         self.assertIn("--overwrite", jobs_api._align_command(replaced, replaced.pairs[0]))
+
+    def test_a_folder_in_fastfib_that_is_not_a_record_is_refused(self) -> None:
+        (self.root / "save" / "fastfib" / "ESB_aligned").mkdir(parents=True)
+        (self.root / "save" / "fastfib" / "ESB_aligned" / "notes.txt").write_text("mine")
+        with self.assertRaises(HTTPException) as raised:
+            self.start(overwrite=True)
+        self.assertIn("not written by FastFIB", raised.exception.detail)
+
+    def test_an_output_the_alignment_did_not_write_leaves_the_records_alone(self) -> None:
+        save = self.root / "save"
+        job = self.job(self.start(overwrite=True))
+        record = claim_output(save / "fastfib" / "InLens_aligned", "record")
+        (record / "keep.txt").write_text("earlier run")
+        # Made after the job was queued: the job finds it when it starts.
+        (save / "ESB_aligned").mkdir()
+        (save / "ESB_aligned" / "mine.tif").write_text("not FastFIB's")
+        with patch("fastfib_server.jobs_api._run_job_process", side_effect=_finished_run()) as process:
+            jobs_api._run_align_job(job)
+        self.assertEqual(job.status, "failed")
+        self.assertIn("not written by an alignment run", job.error)
+        process.assert_not_called()
+        self.assertTrue((record / "keep.txt").is_file())
+
+    def test_the_alignment_marker_is_the_runners(self) -> None:
+        from fastfib.alignment.runner import MARKER
+
+        self.assertEqual(jobs_api.ALIGNMENT_MARKER, MARKER)
 
     def test_settings_are_checked_by_the_alignment_itself(self) -> None:
         spec = {item["name"]: item for item in alignment_settings.settings_spec()}

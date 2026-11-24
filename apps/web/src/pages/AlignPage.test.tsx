@@ -74,7 +74,6 @@ it("queues the alignment with one detector and the default settings", async () =
   await waitFor(() =>
     expect(api.start).toHaveBeenCalledWith({
       saveDir: "/data",
-      metadataOutputName: "fastfib",
       pairs: [
         {
           primaryDir: "/data/InLens",

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from omegaconf import OmegaConf
 from pydantic import ValidationError
 
+from fastfib.outputs import claim_output, marked_kind
 from fastfib_server import fastfib_env, jobs_api
 from fastfib_server.roi_save import RoiSaveResult
 from fastfib_server.fs_roots import FsRoots
@@ -66,7 +67,6 @@ def _denoise_payload(
         )
     return {
         "save_dir": str(save_dir),
-        "metadata_output_name": "fastfib",
         "pairs": pairs,
         "model_source": model_source,
         "bundled_model": f"{dimension}-5nm-se-bse" if model_source == "bundled" else None,
@@ -138,8 +138,8 @@ def _denoise_job(
     dimension: str = "3d",
 ) -> jobs_api.DenoiseJobState:
     save_dir = output_dir.parent
-    metadata_output_dir = save_dir / "fastfib"
-    work_dir = metadata_output_dir / f"denoised_{dimension}" / job_id
+    record_dir = save_dir / "fastfib" / output_dir.name
+    work_dir = record_dir / "denoise"
     return jobs_api.DenoiseJobState(
         job_id=job_id,
         owner_client_id=owner,
@@ -151,8 +151,6 @@ def _denoise_job(
         error=None,
         current=None,
         save_dir=str(save_dir),
-        metadata_output_name="fastfib",
-        metadata_output_dir=str(metadata_output_dir),
         work_dir=str(work_dir),
         config_path=str(work_dir / "denoise_config.yaml"),
         manifest_path=str(work_dir / "manifest.yaml"),
@@ -162,8 +160,9 @@ def _denoise_job(
                 "secondary_dir": "/tmp/secondary",
                 "output_name": output_dir.name,
                 "output_dir": str(output_dir),
-                "run_dir": str(work_dir / "inference" / output_dir.name),
-                "config_path": str(work_dir / "inference_configs" / "inference_000.yaml"),
+                "record_dir": str(record_dir),
+                "run_dir": str(record_dir / "inference"),
+                "config_path": str(record_dir / "inference_config.yaml"),
             }
         ],
         dimension=dimension,
@@ -710,23 +709,36 @@ class JobsApiTests(unittest.TestCase):
             foreign = root / "b_denoised"
             foreign.mkdir()
             (foreign / "raw_0001.tif").write_bytes(b"raw")
+            old_record = claim_output(root / "fastfib" / "a_denoised", "record")
+            (old_record / "kept.txt").write_text("earlier run")
             job = SimpleNamespace(
-                work_dir=str(root / "work"),
+                save_dir=str(root),
+                work_dir=str(old_record / "denoise"),
                 overwrite=True,
-                pairs=[{"output_dir": str(mine)}, {"output_dir": str(foreign)}],
+                records_written=False,
+                pairs=[
+                    {"output_dir": str(mine), "output_name": mine.name},
+                    {"output_dir": str(foreign), "output_name": foreign.name},
+                ],
             )
             with self.assertRaises(OutputNotReplaceable):
                 jobs_api._run_denoise_stages(job)
             self.assertTrue((mine / "old_0001.tif").is_file())
             self.assertTrue((foreign / "raw_0001.tif").is_file())
+            # The records are replaced only once every output may be.
+            self.assertTrue((old_record / "kept.txt").is_file())
+            self.assertFalse(job.records_written)
 
-            job.pairs = [{"output_dir": str(mine)}]
+            job.pairs = job.pairs[:1]
             with patch("fastfib_server.jobs_api._build_denoise_config", side_effect=RuntimeError("stop here")):
                 with self.assertRaisesRegex(RuntimeError, "stop here"):
                     jobs_api._run_denoise_stages(job)
             self.assertFalse(mine.exists())
+            self.assertFalse((old_record / "kept.txt").exists())
+            self.assertTrue((old_record / "denoise").is_dir())
+            self.assertTrue(job.records_written)
 
-    def test_start_denoise_preserves_existing_run_metadata(self) -> None:
+    def test_start_denoise_leaves_the_records_of_other_outputs_alone(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             save_dir = root / "save"
@@ -735,8 +747,7 @@ class JobsApiTests(unittest.TestCase):
             save_dir.mkdir()
             primary.mkdir()
             secondary.mkdir()
-            previous_run = save_dir / "fastfib" / "denoised_3d" / "previous"
-            previous_run.mkdir(parents=True)
+            previous_run = claim_output(save_dir / "fastfib" / "other_denoised", "record")
             marker = previous_run / "manifest.yaml"
             marker.write_text("status: completed\n", encoding="utf-8")
             base_ckpt = root / "base.pt"
@@ -777,8 +788,7 @@ class JobsApiTests(unittest.TestCase):
         self.assertTrue(marker_preserved)
         with jobs_api._jobs_lock:
             job = next(job for job in jobs_api._jobs.values() if isinstance(job, jobs_api.DenoiseJobState))
-        self.assertNotEqual(Path(job.work_dir), previous_run)
-        self.assertEqual(Path(job.work_dir).parent, previous_run.parent)
+        self.assertEqual(Path(job.work_dir), save_dir / "fastfib" / "primary_denoised_3d" / "denoise")
 
     def test_start_denoise_starts_background_job(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -839,9 +849,14 @@ class JobsApiTests(unittest.TestCase):
         self.assertEqual(job.total, 4)
         self.assertEqual(len(job.pairs), 2)
         self.assertTrue(job.deblur)
-        self.assertEqual(Path(job.work_dir).parent, save_dir / "fastfib" / "denoised_3d")
-        self.assertEqual(Path(job.work_dir).name, job.job_id.removeprefix("denoise_"))
-        self.assertEqual(Path(job.pairs[0]["run_dir"]), Path(job.work_dir) / "inference" / job.pairs[0]["output_name"])
+        # Shared files in the first output's record; each output's inference in its own.
+        self.assertEqual(Path(job.work_dir), save_dir / "fastfib" / "primary_denoised_3d" / "denoise")
+        for pair in job.pairs:
+            record = save_dir / "fastfib" / pair["output_name"]
+            self.assertEqual(Path(pair["record_dir"]), record)
+            self.assertEqual(Path(pair["run_dir"]), record / "inference")
+            self.assertEqual(Path(pair["config_path"]), record / "inference_config.yaml")
+        self.assertTrue(job.delete_dataset)
         self.assertEqual(job.dimension, "3d")
         self.assertEqual(job.model_source, "bundled")
         self.assertEqual(job.inference_quantiles, [0.01, 0.98])
@@ -1013,7 +1028,7 @@ class JobsApiTests(unittest.TestCase):
         self.assertTrue(job.deblur)
         self.assertEqual(job.base_finetune_batch_size, 128)
         self.assertEqual(job.inference_batch_size, 256)
-        self.assertEqual(Path(job.work_dir).parent, save_dir / "fastfib" / "denoised_2d")
+        self.assertEqual(Path(job.work_dir), save_dir / "fastfib" / "primary_denoised_2d" / "denoise")
         self.assertEqual(job.pairs[0]["output_name"], "primary_denoised_2d")
 
     def test_start_denoise_uses_compatible_saved_checkpoint_for_inference(self) -> None:
@@ -1170,41 +1185,44 @@ class JobsApiTests(unittest.TestCase):
                 directory.mkdir()
             output_dir = save_dir / "primary_denoised_2d"
             output_dir.mkdir()
-            checkpoint = output_dir / "last.pt"
-            checkpoint.write_bytes(b"checkpoint")
-            payload = _denoise_payload(
-                save_dir,
-                primary,
-                secondary,
-                dimension="2d",
-                model_source="saved",
-                checkpoint_path=checkpoint,
-                finetune=False,
-            )
-            payload["overwrite"] = True
-            configured = FsRoots(roots=[root], invalid=[])
-            inspection = {
-                "path": str(checkpoint),
-                "kind": "deblur",
-                "sigma_max": [2.0, 2.0],
-                "dimension": "2d",
-            }
-            with (
-                patch("fastfib_server.fs_roots.configured_fs_roots", return_value=configured),
-                patch(
-                    "fastfib_server.jobs_api.validate_datasets",
-                    return_value={"valid": True, "reasons": [], "datasets": []},
-                ),
-                patch("fastfib_server.jobs_api._inspect_denoise_checkpoint", return_value=inspection),
-            ):
-                with self.assertRaises(HTTPException) as raised:
-                    jobs_api.start_denoise_job(
-                        jobs_api.StartDenoiseJobRequest(**payload),
-                        x_fastfib_clientid="client-1234",
-                    )
+            record = claim_output(save_dir / "fastfib" / "primary_denoised_2d", "record")
+            # A model fine-tuned by an earlier run of this output is in the record this run replaces.
+            in_record = record / "denoise" / "finetune" / "deblur" / "last.pt"
+            in_record.parent.mkdir(parents=True)
+            in_output = output_dir / "last.pt"
+            details = []
+            for checkpoint, folder in ((in_output, output_dir), (in_record, record)):
+                checkpoint.write_bytes(b"checkpoint")
+                details.append((self._refused_checkpoint(root, save_dir, primary, secondary, checkpoint), folder))
 
+        for detail, folder in details:
+            self.assertIn(f"is inside {folder}, which this run replaces", detail)
+
+    def _refused_checkpoint(self, root: Path, save_dir: Path, primary: Path, secondary: Path, checkpoint: Path) -> str:
+        """Why a 2D Denoise of primary into primary_denoised_2d with ``checkpoint`` is refused."""
+        payload = _denoise_payload(
+            save_dir,
+            primary,
+            secondary,
+            dimension="2d",
+            model_source="saved",
+            checkpoint_path=checkpoint,
+            finetune=False,
+        )
+        payload["overwrite"] = True
+        inspection = {"path": str(checkpoint), "kind": "deblur", "sigma_max": [2.0, 2.0], "dimension": "2d"}
+        with (
+            patch("fastfib_server.fs_roots.configured_fs_roots", return_value=FsRoots(roots=[root], invalid=[])),
+            patch(
+                "fastfib_server.jobs_api.validate_datasets",
+                return_value={"valid": True, "reasons": [], "datasets": []},
+            ),
+            patch("fastfib_server.jobs_api._inspect_denoise_checkpoint", return_value=inspection),
+            self.assertRaises(HTTPException) as raised,
+        ):
+            jobs_api.start_denoise_job(jobs_api.StartDenoiseJobRequest(**payload), x_fastfib_clientid="client-1234")
         self.assertEqual(raised.exception.status_code, 400)
-        self.assertIn("would be deleted", str(raised.exception.detail))
+        return str(raised.exception.detail)
 
     def test_list_jobs_filters_by_owner_and_sorts_desc(self) -> None:
         now = int(time.time() * 1000)
@@ -1227,8 +1245,8 @@ class JobsApiTests(unittest.TestCase):
         self.assertEqual(jobs[0]["interpolateScaleX"], 1.0)
         self.assertEqual(jobs[0]["interpolateScaleY"], 1.0)
         self.assertEqual(jobs[1]["type"], "denoise")
-        self.assertEqual(jobs[1]["metadataOutputName"], "fastfib")
-        self.assertEqual(jobs[1]["workDir"], str(denoise_out.parent / "fastfib" / "denoised_3d" / "e"))
+        self.assertEqual(jobs[1]["workDir"], str(denoise_out.parent / "fastfib" / "primary_denoised_3d" / "denoise"))
+        self.assertEqual(jobs[1]["warnings"], [])
         self.assertEqual(jobs[1]["dimension"], "3d")
         self.assertEqual(jobs[1]["modelSource"], "bundled")
         self.assertEqual(jobs[1]["inferenceQuantiles"], [0.01, 0.98])
@@ -1324,7 +1342,11 @@ class JobsApiTests(unittest.TestCase):
 
 class RunRoiSaveJobTests(unittest.TestCase):
     def test_run_roi_save_job_completed(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        save_dir = Path(tmp.name)
         job = _job("job-1", "owner", "running", int(time.time() * 1000))
+        job.save_dir = str(save_dir)
         job.datasets = [{"source_dir": "/tmp/src", "save_to": "out"}]
         job.roi = {"x0": 0, "x1": 1, "y0": 0, "y1": 1, "z0": 0, "z1": 1}
 
@@ -1332,6 +1354,8 @@ class RunRoiSaveJobTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.tiff_paths = [Path("a.tif"), Path("b.tif")]
                 self.output_dir_created_at_ms = int(time.time() * 1000)
+                self.output_dir = save_dir / "out"
+                self.save_to = "out"
 
         fake_plan = FakePlan()
 
@@ -1345,7 +1369,10 @@ class RunRoiSaveJobTests(unittest.TestCase):
         ):
             jobs_api._run_roi_save_job(job)
 
-        self.assertEqual(job.status, "completed")
+        self.assertEqual(job.status, "completed", job.error)
+        # roi.txt goes to the output's record.
+        self.assertEqual(metadata_mock.call_args.args[1], save_dir / "fastfib" / "out")
+        self.assertEqual(marked_kind(save_dir / "fastfib" / "out"), "record")
         self.assertEqual(job.total, 2)
         self.assertIsNotNone(job.finished_at_ms)
         self.assertEqual(save_mock.call_args.kwargs["output_bits"], 8)
@@ -1423,16 +1450,20 @@ class RunDenoiseJobTests(unittest.TestCase):
             output_dir = Path(tmp) / "primary_denoised_3d"
             job = _denoise_job("denoise-1", "owner", "running", int(time.time() * 1000), output_dir)
             output_dir_2 = Path(tmp) / "primary_2_denoised_3d"
+            record_2 = Path(tmp) / "fastfib" / output_dir_2.name
             job.pairs.append(
                 {
                     "primary_dir": "/tmp/primary_2",
                     "secondary_dir": "/tmp/secondary_2",
                     "output_name": output_dir_2.name,
                     "output_dir": str(output_dir_2),
-                    "config_path": str(Path(job.work_dir) / "inference_configs" / "inference_001.yaml"),
+                    "record_dir": str(record_2),
+                    "run_dir": str(record_2 / "inference"),
+                    "config_path": str(record_2 / "inference_config.yaml"),
                 }
             )
             seen_stages: list[tuple[str, str, bool, str | None]] = []
+            dataset = Path(job.work_dir) / "dataset"
 
             # The signature of jobs_api._run_fastfib_script.
             def fake_stage(job_arg, stage_label: str, script_name: str, *, use_gpus: bool, config_path=None) -> None:
@@ -1440,6 +1471,8 @@ class RunDenoiseJobTests(unittest.TestCase):
                 seen_stages.append(
                     (stage_label, script_name, use_gpus, str(config_path) if config_path is not None else None)
                 )
+                if script_name == "preprocess.py":
+                    (dataset / "train").mkdir(parents=True)
 
             with (
                 patch("fastfib_server.jobs_api._build_denoise_config", return_value=None),
@@ -1447,7 +1480,17 @@ class RunDenoiseJobTests(unittest.TestCase):
             ):
                 jobs_api._run_denoise_job(job)
 
-        self.assertEqual(job.status, "completed")
+            # The second output's record links to the shared files in the first one's.
+            link = record_2 / "denoise"
+            self.assertEqual(os.readlink(link), "../primary_denoised_3d/denoise")
+            self.assertTrue((link / "manifest.yaml").is_file())
+            manifest = OmegaConf.load(Path(job.manifest_path))
+            self.assertTrue(manifest.dataset_deleted)
+            self.assertFalse(dataset.exists())
+
+        self.assertEqual(job.status, "completed", job.error)
+        self.assertTrue(job.dataset_deleted)
+        self.assertEqual(job.warnings, [])
         self.assertEqual(job.processed, 4)
         self.assertEqual(
             seen_stages,
@@ -1458,6 +1501,46 @@ class RunDenoiseJobTests(unittest.TestCase):
                 ("Inference 2/2", "inference.py", True, job.pairs[1]["config_path"]),
             ],
         )
+
+    def test_the_prepared_data_is_kept_on_request_and_a_failed_deletion_is_a_warning(self) -> None:
+        for delete, rmtree_error in ((False, None), (True, OSError("busy"))):
+            with self.subTest(delete=delete), tempfile.TemporaryDirectory() as tmp:
+                job = _denoise_job("denoise-k", "owner", "running", 0, Path(tmp) / "primary_denoised_3d")
+                job.delete_dataset = delete
+                dataset = Path(job.work_dir) / "dataset"
+
+                def fake_stage(_job, _label, script_name, *, use_gpus, config_path=None) -> None:
+                    if script_name == "preprocess.py":
+                        dataset.mkdir()
+
+                with (
+                    patch("fastfib_server.jobs_api._build_denoise_config", return_value=None),
+                    patch("fastfib_server.jobs_api._run_fastfib_script", side_effect=fake_stage),
+                    patch("fastfib_server.jobs_api.shutil.rmtree", side_effect=rmtree_error),
+                ):
+                    jobs_api._run_denoise_job(job)
+                self.assertEqual(job.status, "completed", job.error)
+                self.assertTrue(dataset.is_dir())
+                self.assertFalse(job.dataset_deleted)
+                self.assertFalse(OmegaConf.load(Path(job.manifest_path)).dataset_deleted)
+                if rmtree_error is None:
+                    self.assertEqual(job.warnings, [])
+                else:
+                    self.assertEqual(len(job.warnings), 1)
+                    self.assertIn("could not be deleted: busy", job.warnings[0])
+
+    def test_a_failed_denoise_does_not_write_into_an_earlier_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            output_dir = Path(tmp) / "primary_denoised_3d"
+            job = _denoise_job("denoise-f", "owner", "running", 0, output_dir)
+            old = claim_output(Path(job.pairs[0]["record_dir"]), "record")
+            (old / "denoise").mkdir()
+            # Not an earlier Denoise output: refused before the records are touched.
+            output_dir.mkdir()
+            (output_dir / "raw.tif").write_bytes(b"raw")
+            jobs_api._run_denoise_job(job)
+            self.assertEqual(job.status, "failed")
+            self.assertEqual(list((old / "denoise").iterdir()), [])
 
     def test_run_denoise_job_skips_finetune_when_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

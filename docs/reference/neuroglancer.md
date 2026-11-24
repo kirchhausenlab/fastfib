@@ -77,16 +77,26 @@ Library refresh; the selected tab survives navigation between workflows.
 - Level 0 preserves source voxel values and dtype exactly. Every loaded plane
   must match its validated shape/dtype, and source signatures are checked again
   before a layer is finalized.
-- Memory-mappable TIFFs supply regions directly. During level-0 writing,
-  compressed/non-mappable planes are decoded once per natural Z-shard slab,
-  avoiding whole-plane rereads for each XY shard.
-- Each pyramid destination shard is assembled and written once, using source
-  slabs aligned to chunk depth. Mapped inputs feed level 1 directly; other paths
-  read the previous Zarr level. Concurrent writes own disjoint outer shards.
-- Image pyramids preserve the exact mean, accumulation order, `np.rint`, clipping,
-  and output dtype behavior. Safe integer paths use exact integer accumulators;
-  float and uint64 paths retain float64 accumulation. Segmentation pyramids use
-  nearest representative voxels. Odd dimensions remain supported.
+- The source is read once, one shard-deep Z-slab at a time (memory-mapped when
+  the TIFF allows it, otherwise decoded once per plane). Every coarser level is
+  derived from that slab in memory, each from the stored values of the level
+  below; a level's unpaired last plane waits for the next slab, so every 2x2x2
+  group is the one a whole-array step would use. A producer thread reads and
+  downsamples slab k+1 while slab k is written; at most two slabs are held.
+- Shards are written whole by [shards.py](../../apps/server/fastfib_server/neuroglancer/shards.py),
+  which compresses inner chunks in parallel with the same Blosc codec and writes
+  the files zarr-python writes for the same data, byte for byte (Morton chunk
+  order, edge padding, empty chunks omitted, CRC32C-checked index at the end).
+  zarr-python still creates the arrays and their metadata, and reads everything
+  back. Its own sharded writes encode chunks one at a time and capped
+  conversion at about 240 MiB/s. Concurrent writes own disjoint shards.
+- Image pyramids take the mean of each 2x2x2 group (fewer voxels at odd edges).
+  float32 and uint64 accumulate in float64 in a fixed order, then integer types
+  are rounded with `np.rint` (half to even) and clipped. The 8–32-bit integer types
+  get the same values in exact integer arithmetic: sums in a wider integer and a
+  shift with round-half-to-even, tested against `np.rint` on every possible sum for
+  8/16-bit types. Segmentation pyramids use nearest representative voxels. Odd
+  dimensions remain supported.
 - Verification samples inner chunks and compares source/output crops exactly.
   Verification may read source data separately from writing.
 - Each layer's cover is the middle XY plane of the coarsest pyramid level still
@@ -98,16 +108,22 @@ Library refresh; the selected tab survives navigation between workflows.
   long side. Covers are served with `Cache-Control: no-cache`, so rebuilt
   covers show up at once.
 - Independent layers may convert concurrently, with results restored to request
-  order. Memory follows shard geometry and bounded worker counts; there is no
-  fixed memory-byte cap or user-facing speed/memory mode.
+  order. Memory follows shard geometry and worker counts (about two Z-slabs per
+  layer plus the coarser levels' buffers); there is no fixed memory-byte cap or
+  user-facing speed/memory mode.
 
 Progress counts weighted source-work bytes for level 0, pyramid reads, and
 verification. The backend supplies an ETA after warmup; the frontend uses it for
 Neuroglancer jobs. Preserve exact values and complete-shard ownership when tuning
-performance. One measured workload (256 uint8 planes of 2216 x 4496 px, default
-compression) converted in 12.5 s with a peak of 4.2 GiB of memory; reading one
-chunk depth at a time lowered the peak to 1.7 GiB and took 17.1 s. That is one
-workload and its time/memory tradeoff, not a general guarantee.
+performance; compare every output file of a changed converter against the previous
+one, byte for byte. Measured 2026-11-24 on the lab server (default settings,
+uncompressed uint8 TIFFs on NFS, output to NFS): two layers of 1,865 planes of
+2230 x 6125 px (51 GB) converted in 36–37 s, about 1.4 GB/s, with a peak of
+12.8 GB of process memory (memory-mapped source pages not counted); the previous
+zarr-python writer took 234–237 s, and output files were identical. Writing to
+local disk instead took 29 s (before the integer pyramid path), so NFS writes are
+a large share of what remains. Encode/read pool sizes from 16/8 to 32/32 changed
+the time by under 10%.
 
 ## Publication and serving
 
@@ -174,7 +190,10 @@ another allowed root. Server URL and filesystem-root configuration are documente
 in the [server README](../../apps/server/README.md#configuration).
 
 Administrative conversion controls are `FASTFIB_NEUROGLANCER_LAYER_WORKERS`
-(default 2), `FASTFIB_NEUROGLANCER_WRITE_WORKERS` (default 4),
+(layers converted at once, default 2), `FASTFIB_NEUROGLANCER_ENCODE_WORKERS`
+(threads per layer that compress and write shards, default 16),
+`FASTFIB_NEUROGLANCER_READ_WORKERS` (threads per layer that read source planes and
+downsample, default 8),
 `FASTFIB_NEUROGLANCER_STAGING_TTL_SECONDS`, and
 `FASTFIB_KEEP_FAILED_NEUROGLANCER_STAGING` (1/true/yes/on or 0/false/no/off).
 Worker counts are positive integers and the staging TTL a non-negative number of

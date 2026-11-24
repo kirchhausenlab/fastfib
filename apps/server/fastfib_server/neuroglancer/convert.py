@@ -6,7 +6,8 @@ import os
 import shutil
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from itertools import product
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -15,9 +16,9 @@ import zarr
 from zarr.codecs import BloscCname, BloscCodec, BloscShuffle
 
 from fastfib_server.neuroglancer.covers import write_layer_cover
+from fastfib_server.neuroglancer.shards import ShardWriter
 from fastfib_server.neuroglancer.io import (
     close_tiff_memmap,
-    iter_shard_regions,
     open_tiff_2d_memmap,
     read_tiff_2d,
     read_tiff_region,
@@ -205,23 +206,14 @@ def _iter_axis_slices(size: int, step: int) -> Iterable[slice]:
         yield slice(start, min(int(size), start + int(step)))
 
 
-def _iter_yx_regions(
-    shape_zyx: tuple[int, int, int],
-    shard_shape_zyx: tuple[int, int, int],
-) -> list[tuple[slice, slice]]:
-    return [
-        (y_slice, x_slice)
-        for y_slice in _iter_axis_slices(shape_zyx[1], shard_shape_zyx[1])
-        for x_slice in _iter_axis_slices(shape_zyx[2], shard_shape_zyx[2])
-    ]
-
-
 def _region_nbytes(z_slice: slice, y_slice: slice, x_slice: slice, dtype: np.dtype) -> int:
     return _slice_len(z_slice) * _slice_len(y_slice) * _slice_len(x_slice) * np.dtype(dtype).itemsize
 
 
-def _source_slice_for_destination(destination: slice, previous_size: int) -> slice:
-    return slice(int(destination.start or 0) * 2, min(int(previous_size), int(destination.stop or 0) * 2))
+# Threads that compress and write shards, and threads that read source planes and downsample;
+# chosen from measurements on this lab's network filesystem (docs/reference/neuroglancer.md).
+_DEFAULT_ENCODE_WORKERS = 16
+_DEFAULT_READ_WORKERS = 8
 
 
 def _worker_count(env_name: str, default: int) -> int:
@@ -391,62 +383,6 @@ def _source_signatures_unchanged(layer: LayerValidation) -> bool:
     return tuple(current) == layer.file_signatures
 
 
-def _write_level0(
-    array,
-    layer: LayerValidation,
-    *,
-    settings: dict[str, Any],
-    stop_event: threading.Event | None,
-    on_progress: ProgressCallback | None,
-    layer_index: int,
-    mapped_planes: list[np.memmap] | None,
-) -> None:
-    _chunks, shard_shape = _normalized_chunk_and_shard_shapes(settings)
-    total_planes = len(layer.tiff_paths)
-    yx_regions = _iter_yx_regions(layer.shape_zyx, shard_shape)
-    workers = _worker_count("FASTFIB_NEUROGLANCER_WRITE_WORKERS", 4)
-
-    for z_slice in _iter_axis_slices(layer.shape_zyx[0], shard_shape[0]):
-        _check_cancel(stop_event)
-        paths = layer.tiff_paths[int(z_slice.start or 0) : int(z_slice.stop or 0)]
-        z_planes = (
-            mapped_planes[int(z_slice.start or 0) : int(z_slice.stop or 0)] if mapped_planes is not None else None
-        )
-
-        slab: np.ndarray | None = None
-        if z_planes is None:
-            slab = np.empty((_slice_len(z_slice), *layer.shape_zyx[1:]), dtype=layer.dtype)
-
-            def decode_plane(item: tuple[int, Path]) -> None:
-                _check_cancel(stop_event)
-                out_z, path = item
-                plane = read_tiff_2d(path)
-                _validate_source_plane(layer, plane, path)
-                slab[out_z] = plane
-
-            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="neuroglancer-tiff") as executor:
-                list(executor.map(decode_plane, enumerate(paths)))
-
-        def write_region(region: tuple[slice, slice]) -> None:
-            _check_cancel(stop_event)
-            y_slice, x_slice = region
-            if z_planes is not None:
-                block = np.stack([plane[y_slice, x_slice] for plane in z_planes], axis=0)
-            else:
-                assert slab is not None
-                block = np.ascontiguousarray(slab[:, y_slice, x_slice])
-            array[z_slice, y_slice, x_slice] = block
-            if on_progress is not None:
-                on_progress(
-                    layer_index,
-                    int(block.nbytes),
-                    f"{layer.name}: level 0 {z_slice.stop}/{total_planes}",
-                )
-
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="neuroglancer-write") as executor:
-            list(executor.map(write_region, yx_regions))
-
-
 def _verify_level0_samples(
     array,
     layer: LayerValidation,
@@ -483,20 +419,26 @@ def _verify_level0_samples(
             )
 
 
+# Integer image types whose 2x2x2 sums fit exactly in a wider integer.
+_INTEGER_ACCUMULATORS = {
+    np.dtype("uint8"): np.dtype("uint16"),
+    np.dtype("int8"): np.dtype("int16"),
+    np.dtype("uint16"): np.dtype("uint32"),
+    np.dtype("int16"): np.dtype("int32"),
+    np.dtype("uint32"): np.dtype("uint64"),
+    np.dtype("int32"): np.dtype("int64"),
+}
+
+
 def _downsample_image_block(block: np.ndarray, dtype: np.dtype) -> np.ndarray:
+    """Mean of each 2x2x2 group (fewer at odd edges), rounded half to even for integer types."""
+    dtype = np.dtype(dtype)
+    if dtype in _INTEGER_ACCUMULATORS:
+        return _downsample_integer_block(block, dtype)
     out_z = (block.shape[0] + 1) // 2
     out_y = (block.shape[1] + 1) // 2
     out_x = (block.shape[2] + 1) // 2
-    dtype = np.dtype(dtype)
-    accumulator_dtypes = {
-        np.dtype("uint8"): np.dtype("uint16"),
-        np.dtype("int8"): np.dtype("int16"),
-        np.dtype("uint16"): np.dtype("uint32"),
-        np.dtype("int16"): np.dtype("int32"),
-        np.dtype("uint32"): np.dtype("uint64"),
-        np.dtype("int32"): np.dtype("int64"),
-    }
-    acc = np.zeros((out_z, out_y, out_x), dtype=accumulator_dtypes.get(dtype, np.dtype("float64")))
+    acc = np.zeros((out_z, out_y, out_x), dtype=np.float64)
     for zoff in range(2):
         for yoff in range(2):
             for xoff in range(2):
@@ -515,126 +457,273 @@ def _downsample_image_block(block: np.ndarray, dtype: np.dtype) -> np.ndarray:
     return out.astype(dtype, copy=False)
 
 
+def _pair_sums(values: np.ndarray, axis: int, acc_dtype: np.dtype) -> np.ndarray:
+    """Sums of neighbouring pairs along ``axis``; an odd last element stands alone."""
+    size = values.shape[axis]
+
+    def along(index: slice) -> tuple[slice, ...]:
+        return tuple(index if dim == axis else slice(None) for dim in range(values.ndim))
+
+    sums = np.add(values[along(slice(0, size - 1, 2))], values[along(slice(1, size, 2))], dtype=acc_dtype)
+    if size % 2:
+        sums = np.concatenate([sums, values[along(slice(size - 1, size))].astype(acc_dtype)], axis=axis)
+    return sums
+
+
+def _downsample_integer_block(block: np.ndarray, dtype: np.dtype) -> np.ndarray:
+    """The float64 mean, ``np.rint`` and cast for integer images, in exact integer arithmetic.
+
+    Sums are exact in the wider type, so their order does not matter. Every group holds a power
+    of two of voxels, so the mean is ``sum >> shift`` plus round-half-to-even on the remainder,
+    which is what ``np.rint`` does with the exact quotient; a mean never leaves the dtype range."""
+    acc_dtype = _INTEGER_ACCUMULATORS[dtype]
+    acc = _pair_sums(_pair_sums(_pair_sums(block, 0, acc_dtype), 1, acc_dtype), 2, acc_dtype)
+    out = np.empty(acc.shape, dtype=dtype)
+    # On each axis, outputs average two inputs except the last of an odd size, which has one.
+    axis_parts = [
+        [(slice(0, size // 2), 1)] + ([(slice(size // 2, size // 2 + 1), 0)] if size % 2 else [])
+        for size in block.shape
+    ]
+    for parts in product(*axis_parts):
+        region = tuple(index for index, _bits in parts)
+        sums = acc[region]
+        if sums.size == 0:
+            continue
+        out[region] = _rounded_shift(sums, sum(bits for _index, bits in parts))
+    return out
+
+
+def _rounded_shift(sums: np.ndarray, shift: int) -> np.ndarray:
+    """``np.rint(sums / 2**shift)`` for integer ``sums``, exactly: the floor quotient, plus one when
+    the remainder is over half, or exactly half with an odd quotient (round half to even)."""
+    if shift == 0:
+        return sums
+    quotient = sums >> shift
+    remainder = sums - (quotient << shift)
+    half = 1 << (shift - 1)
+    quotient += (remainder > half) | ((remainder == half) & ((quotient & 1) == 1))
+    return quotient
+
+
 def _downsample_segmentation_nearest_block(block: np.ndarray, dtype: np.dtype) -> np.ndarray:
     # Preserve label IDs by selecting a representative voxel instead of averaging.
     return block[::2, ::2, ::2].astype(dtype, copy=False)
 
 
-def _downsample_mapped_level0(
-    mapped_planes: list[np.memmap],
-    curr,
+# Source rows per downsampling task; even, so every task owns whole 2x2x2 groups.
+_DOWNSAMPLE_BAND_ROWS = 64
+
+
+def _load_slab(
+    layer: LayerValidation,
+    z_slice: slice,
     *,
-    kind: str,
+    mapped_planes: list[np.memmap] | None,
+    read_pool: ThreadPoolExecutor,
+    stop_event: threading.Event | _EitherEvent | None,
+) -> np.ndarray:
+    """Planes ``z_slice`` of the source, read in parallel into one array."""
+    z0 = int(z_slice.start or 0)
+    slab = np.empty((_slice_len(z_slice), *layer.shape_zyx[1:]), dtype=layer.dtype)
+
+    def load(index: int) -> None:
+        _check_cancel(stop_event)
+        if mapped_planes is not None:
+            slab[index] = mapped_planes[z0 + index]
+            return
+        path = layer.tiff_paths[z0 + index]
+        plane = read_tiff_2d(path)
+        _validate_source_plane(layer, plane, path)
+        slab[index] = plane
+
+    list(read_pool.map(load, range(slab.shape[0])))
+    return slab
+
+
+def _downsample_block(block: np.ndarray, kind: str, pool: ThreadPoolExecutor) -> np.ndarray:
+    """One 2x pyramid step of ``block``, whose first plane has an even Z index, computed in bands
+    of whole 2x2x2 groups; each output voxel is the one the whole-block functions give."""
+    dtype = np.dtype(block.dtype)
+    out = np.empty(tuple((dim + 1) // 2 for dim in block.shape), dtype=dtype)
+
+    def run(y0: int) -> None:
+        part = block[:, y0 : y0 + _DOWNSAMPLE_BAND_ROWS]
+        result = (
+            _downsample_segmentation_nearest_block(part, dtype)
+            if kind == "segmentation"
+            else _downsample_image_block(part, dtype)
+        )
+        out[:, y0 // 2 : y0 // 2 + result.shape[1]] = result
+
+    list(pool.map(run, range(0, block.shape[1], _DOWNSAMPLE_BAND_ROWS)))
+    return out
+
+
+class _PyramidSource:
+    """Reads the source one Z-slab at a time and derives every pyramid level from it.
+
+    Each level is computed from the stored values of the level below, as when it was read back
+    from Zarr. A level's last plane without its Z partner waits for the next slab, so every 2x2x2
+    group sees the same planes as a whole-array step; the final slab takes the odd remainder.
+    Slabs must be produced in order."""
+
+    def __init__(
+        self,
+        layer: LayerValidation,
+        shapes: list[tuple[int, int, int]],
+        *,
+        mapped_planes: list[np.memmap] | None,
+        read_pool: ThreadPoolExecutor,
+        stop_event: threading.Event | _EitherEvent | None,
+        on_progress: ProgressCallback | None,
+        layer_index: int,
+    ) -> None:
+        self.layer = layer
+        self.shapes = shapes
+        self.mapped_planes = mapped_planes
+        self.read_pool = read_pool
+        self.stop_event = stop_event
+        self.on_progress = on_progress
+        self.layer_index = layer_index
+        self.pending: list[np.ndarray | None] = [None] * len(shapes)
+        self.produced = [0] * len(shapes)
+
+    def produce(self, z_slice: slice, final: bool) -> list[np.ndarray]:
+        """The new planes of every level that slab ``z_slice`` completes (level 0 first)."""
+        current = _load_slab(
+            self.layer,
+            z_slice,
+            mapped_planes=self.mapped_planes,
+            read_pool=self.read_pool,
+            stop_event=self.stop_event,
+        )
+        levels = [current]
+        for level in range(1, len(self.shapes)):
+            _check_cancel(self.stop_event)
+            leftover = self.pending[level - 1]
+            source = current if leftover is None else np.concatenate([leftover, current])
+            count = source.shape[0] if final else source.shape[0] - source.shape[0] % 2
+            self.pending[level - 1] = source[count:].copy() if count < source.shape[0] else None
+            if count:
+                current = _downsample_block(source[:count], self.layer.kind, self.read_pool)
+                if self.on_progress is not None:
+                    self.on_progress(
+                        self.layer_index,
+                        int(source[:count].nbytes),
+                        f"{self.layer.name}: level {level} {self.produced[level] + current.shape[0]}"
+                        f"/{self.shapes[level][0]}",
+                    )
+            else:
+                current = np.empty((0, *self.shapes[level][1:]), dtype=self.layer.dtype)
+            self.produced[level] += current.shape[0]
+            levels.append(current)
+        return levels
+
+
+def _wait_all(futures: list[Future]) -> None:
+    for future in futures:
+        future.result()
+
+
+def _write_pyramid(
+    arrays: list,
+    layer_dir: Path,
+    layer: LayerValidation,
+    *,
     settings: dict[str, Any],
     stop_event: threading.Event | None,
     on_progress: ProgressCallback | None,
     layer_index: int,
-    layer_name: str,
+    mapped_planes: list[np.memmap] | None,
 ) -> None:
-    dtype = np.dtype(curr.dtype)
-    chunk_shape, shard_shape = _normalized_chunk_and_shard_shapes(settings)
-    curr_shape = tuple(int(dim) for dim in curr.shape)
-    previous_shape = (
-        len(mapped_planes),
-        int(mapped_planes[0].shape[0]),
-        int(mapped_planes[0].shape[1]),
+    """Write every pyramid level in one pass over the source.
+
+    A producer thread reads slab k+1 (one shard deep) and derives its coarser planes while the
+    encode pool compresses and writes the shards of slab k; at most two slabs are held. Each level
+    collects planes until a full shard depth (or its end) and writes those shards whole."""
+    _chunks, shard_shape = _normalized_chunk_and_shard_shapes(settings)
+    shard_z = shard_shape[0]
+    shapes = [tuple(int(dim) for dim in array.shape) for array in arrays]
+    slabs = list(_iter_axis_slices(layer.shape_zyx[0], shard_z))
+    abort = threading.Event()
+    stop = _EitherEvent(stop_event, abort)
+    buffers: list[list[np.ndarray]] = [[] for _ in arrays]
+    written = [0] * len(arrays)
+
+    encode_pool = ThreadPoolExecutor(
+        max_workers=_worker_count("FASTFIB_NEUROGLANCER_ENCODE_WORKERS", _DEFAULT_ENCODE_WORKERS),
+        thread_name_prefix="neuroglancer-encode",
     )
-    workers = _worker_count("FASTFIB_NEUROGLANCER_WRITE_WORKERS", 4)
-
-    def downsample_region(region: tuple[slice, slice, slice]) -> None:
-        _check_cancel(stop_event)
-        dst_z, dst_y, dst_x = region
-        src_z = _source_slice_for_destination(dst_z, previous_shape[0])
-        src_y = _source_slice_for_destination(dst_y, previous_shape[1])
-        src_x = _source_slice_for_destination(dst_x, previous_shape[2])
-        out_block = np.empty(
-            (_slice_len(dst_z), _slice_len(dst_y), _slice_len(dst_x)),
-            dtype=dtype,
+    read_pool = ThreadPoolExecutor(
+        max_workers=_worker_count("FASTFIB_NEUROGLANCER_READ_WORKERS", _DEFAULT_READ_WORKERS),
+        thread_name_prefix="neuroglancer-read",
+    )
+    producer_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="neuroglancer-slab")
+    pools = (producer_pool, read_pool, encode_pool)
+    try:
+        writers = [ShardWriter(array, layer_dir / str(level), encode_pool) for level, array in enumerate(arrays)]
+        source = _PyramidSource(
+            layer,
+            shapes,
+            mapped_planes=mapped_planes,
+            read_pool=read_pool,
+            stop_event=stop,
+            on_progress=on_progress,
+            layer_index=layer_index,
         )
-        source_z_step = max(2, chunk_shape[0] * 2)
-        for slab_src_z in _iter_axis_slices(_slice_len(src_z), source_z_step):
-            _check_cancel(stop_event)
-            global_z0 = int(src_z.start or 0) + int(slab_src_z.start or 0)
-            global_z1 = int(src_z.start or 0) + int(slab_src_z.stop or 0)
-            block = np.stack(
-                [plane[src_y, src_x] for plane in mapped_planes[global_z0:global_z1]],
-                axis=0,
+
+        def submit_ready(level: int, final: bool) -> list[Future]:
+            pieces = buffers[level]
+            total = sum(piece.shape[0] for piece in pieces)
+            futures: list[Future] = []
+            while total >= shard_z or (final and total > 0):
+                block = pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
+                count = min(shard_z, total)
+                futures.extend(writers[level].submit_slab(written[level], block[:count]))
+                written[level] += count
+                pieces = [block[count:]] if count < block.shape[0] else []
+                total -= count
+            buffers[level] = pieces
+            return futures
+
+        in_flight: list[Future] = []
+        in_flight_report: tuple[int, str] | None = None
+        next_levels = producer_pool.submit(source.produce, slabs[0], len(slabs) == 1)
+        for index, z_slice in enumerate(slabs):
+            _check_cancel(stop)
+            final = index == len(slabs) - 1
+            levels = next_levels.result()
+            futures: list[Future] = []
+            for level, planes in enumerate(levels):
+                if planes.shape[0]:
+                    buffers[level].append(planes)
+                futures.extend(submit_ready(level, final))
+            # The previous slab finishes before the next one is read, bounding memory to two slabs.
+            _wait_all(in_flight)
+            if in_flight_report is not None and on_progress is not None:
+                on_progress(layer_index, *in_flight_report)
+            if not final:
+                next_levels = producer_pool.submit(source.produce, slabs[index + 1], index + 1 == len(slabs) - 1)
+            in_flight = futures
+            in_flight_report = (
+                int(levels[0].nbytes),
+                f"{layer.name}: level 0 {int(z_slice.stop)}/{layer.shape_zyx[0]}",
             )
-            downsampled = (
-                _downsample_segmentation_nearest_block(block, dtype)
-                if kind == "segmentation"
-                else _downsample_image_block(block, dtype)
-            )
-            local_dst_z0 = int(slab_src_z.start or 0) // 2
-            local_dst_z1 = local_dst_z0 + downsampled.shape[0]
-            out_block[local_dst_z0:local_dst_z1] = downsampled
-            if on_progress is not None:
-                on_progress(
-                    layer_index,
-                    int(block.nbytes),
-                    f"{layer_name}: level 1 {dst_z.stop}/{curr_shape[0]}",
-                )
-        curr[dst_z, dst_y, dst_x] = out_block
-
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="neuroglancer-pyramid") as executor:
-        list(executor.map(downsample_region, iter_shard_regions(curr_shape, shard_shape)))
-
-
-def _downsample_level(
-    prev,
-    curr,
-    *,
-    kind: str,
-    settings: dict[str, Any],
-    stop_event: threading.Event | None,
-    on_progress: ProgressCallback | None,
-    layer_index: int,
-    level: int,
-    layer_name: str,
-) -> None:
-    dtype = np.dtype(curr.dtype)
-    total = int(curr.shape[0])
-    chunk_shape, shard_shape = _normalized_chunk_and_shard_shapes(settings)
-    curr_shape = tuple(int(dim) for dim in curr.shape)
-    prev_shape = tuple(int(dim) for dim in prev.shape)
-    workers = _worker_count("FASTFIB_NEUROGLANCER_WRITE_WORKERS", 4)
-
-    def downsample_region(region: tuple[slice, slice, slice]) -> None:
-        _check_cancel(stop_event)
-        dst_z, dst_y, dst_x = region
-        src_z = _source_slice_for_destination(dst_z, prev_shape[0])
-        src_y = _source_slice_for_destination(dst_y, prev_shape[1])
-        src_x = _source_slice_for_destination(dst_x, prev_shape[2])
-        out_block = np.empty(
-            (_slice_len(dst_z), _slice_len(dst_y), _slice_len(dst_x)),
-            dtype=dtype,
-        )
-        source_z_step = max(2, chunk_shape[0] * 2)
-        for slab_src_z in _iter_axis_slices(_slice_len(src_z), source_z_step):
-            _check_cancel(stop_event)
-            global_src_z = slice(
-                int(src_z.start or 0) + int(slab_src_z.start or 0),
-                int(src_z.start or 0) + int(slab_src_z.stop or 0),
-            )
-            block = np.asarray(prev[global_src_z, src_y, src_x])
-            downsampled = (
-                _downsample_segmentation_nearest_block(block, dtype)
-                if kind == "segmentation"
-                else _downsample_image_block(block, dtype)
-            )
-            local_dst_z0 = int(slab_src_z.start or 0) // 2
-            local_dst_z1 = local_dst_z0 + downsampled.shape[0]
-            out_block[local_dst_z0:local_dst_z1] = downsampled
-            if on_progress is not None:
-                on_progress(
-                    layer_index,
-                    int(block.nbytes),
-                    f"{layer_name}: level {level} {dst_z.stop}/{total}",
-                )
-        curr[dst_z, dst_y, dst_x] = out_block
-
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="neuroglancer-pyramid") as executor:
-        list(executor.map(downsample_region, iter_shard_regions(curr_shape, shard_shape)))
+            del levels
+        _wait_all(in_flight)
+        if in_flight_report is not None and on_progress is not None:
+            on_progress(layer_index, *in_flight_report)
+    except BaseException:
+        abort.set()
+        for pool in pools:
+            pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    finally:
+        for pool in pools:
+            pool.shutdown(wait=True)
+    for level, shape in enumerate(shapes):
+        if written[level] != shape[0]:
+            raise RuntimeError(f"Layer {layer.name!r}: level {level} received {written[level]} of {shape[0]} planes.")
 
 
 def _pyramid_shapes(shape: tuple[int, int, int]) -> list[tuple[int, int, int]]:
@@ -680,8 +769,9 @@ def _write_layer(
 
     mapped_planes = _open_layer_memmaps(layer)
     try:
-        _write_level0(
-            arrays[0],
+        _write_pyramid(
+            arrays,
+            layer_dir,
             layer,
             settings=settings,
             stop_event=stop_event,
@@ -699,33 +789,6 @@ def _write_layer(
             layer_index=layer_index,
             mapped_planes=mapped_planes,
         )
-
-        first_zarr_level = 1
-        if len(arrays) > 1 and mapped_planes is not None:
-            _downsample_mapped_level0(
-                mapped_planes,
-                arrays[1],
-                kind=layer.kind,
-                settings=settings,
-                stop_event=stop_event,
-                on_progress=on_progress,
-                layer_index=layer_index,
-                layer_name=layer.name,
-            )
-            first_zarr_level = 2
-        for level in range(first_zarr_level, len(arrays)):
-            _downsample_level(
-                arrays[level - 1],
-                arrays[level],
-                kind=layer.kind,
-                settings=settings,
-                stop_event=stop_event,
-                on_progress=on_progress,
-                layer_index=layer_index,
-                level=level,
-                layer_name=layer.name,
-            )
-
         write_layer_cover(arrays, zarr_dir / cover_relative_path(layer.name))
         if not _source_signatures_unchanged(layer):
             raise ValueError(f"Layer {layer.name!r}: source TIFF data changed during conversion; validate again.")

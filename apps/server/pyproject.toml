@@ -9,8 +9,11 @@ authors = [{ name = "Kirchhausen Lab" }]
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",
+  # Used directly by the shard writer (neuroglancer/shards.py), as zarr uses them: google-crc32c, numcodecs.
+  "google-crc32c>=1.5",
   # tifffile needs imagecodecs to read and write LZW- and otherwise compressed TIFFs.
   "imagecodecs>=2024.1.1",
+  "numcodecs>=0.16",
   "numpy>=2.0",
   "omegaconf>=2.3.0",
   "pydantic>=2.7",

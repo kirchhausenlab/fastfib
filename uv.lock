@@ -411,8 +411,10 @@ version = "0.0.0"
 source = { editable = "apps/server" }
 dependencies = [
     { name = "fastapi", marker = "sys_platform == 'linux'" },
+    { name = "google-crc32c", marker = "sys_platform == 'linux'" },
     { name = "imagecodecs", version = "2026.3.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' and sys_platform == 'linux'" },
     { name = "imagecodecs", version = "2026.6.26", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and sys_platform == 'linux'" },
+    { name = "numcodecs", marker = "sys_platform == 'linux'" },
     { name = "numpy", marker = "sys_platform == 'linux'" },
     { name = "omegaconf", marker = "sys_platform == 'linux'" },
     { name = "pydantic", marker = "sys_platform == 'linux'" },
@@ -425,7 +427,9 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "google-crc32c", specifier = ">=1.5" },
     { name = "imagecodecs", specifier = ">=2024.1.1" },
+    { name = "numcodecs", specifier = ">=0.16" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "omegaconf", specifier = ">=2.3.0" },
     { name = "pydantic", specifier = ">=2.7" },

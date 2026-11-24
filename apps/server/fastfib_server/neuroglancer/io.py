@@ -4,7 +4,6 @@ import os
 import struct
 import zlib
 from pathlib import Path
-from typing import Iterable
 
 import numpy as np
 import tifffile
@@ -76,7 +75,8 @@ def read_tiff_metadata(path: Path) -> tuple[tuple[int, int], np.dtype]:
     with tifffile.TiffFile(path) as tif:
         page = tif.pages[0]
         shape = tuple(int(dim) for dim in page.shape)
-        dtype = np.dtype(page.dtype)
+        # By its type string: tifffile gives uint64 as numpy's ulonglong variant, which zarr does not accept.
+        dtype = np.dtype(page.dtype.str)
     if len(shape) != 2:
         raise ValueError(f"Expected a 2D TIFF plane, got shape={shape}.")
     return (shape[0], shape[1]), dtype
@@ -159,18 +159,3 @@ def write_png_gray(path: Path, array: np.ndarray) -> None:
     tmp_path = path.with_name(f".{path.name}.tmp")
     tmp_path.write_bytes(payload)
     os.replace(tmp_path, path)
-
-
-def iter_shard_regions(
-    shape_zyx: tuple[int, int, int],
-    shard_shape_zyx: tuple[int, int, int],
-) -> Iterable[tuple[slice, slice, slice]]:
-    z_size, y_size, x_size = shape_zyx
-    sz, sy, sx = shard_shape_zyx
-    for z0 in range(0, z_size, sz):
-        z1 = min(z_size, z0 + sz)
-        for y0 in range(0, y_size, sy):
-            y1 = min(y_size, y0 + sy)
-            for x0 in range(0, x_size, sx):
-                x1 = min(x_size, x0 + sx)
-                yield slice(z0, z1), slice(y0, y1), slice(x0, x1)

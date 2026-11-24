@@ -8,6 +8,7 @@ import tempfile
 import time
 import urllib.parse
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -54,6 +55,7 @@ from fastfib_server.neuroglancer.manifest import (
     zarr_root,
 )
 from fastfib_server.neuroglancer.serve import resolve_served_file, serve_dataset_file
+from fastfib_server.neuroglancer.shards import ShardWriter
 from fastfib_server.neuroglancer.validation import (
     ConversionInput,
     LayerInput,
@@ -1040,6 +1042,131 @@ class NeuroglancerConversionTests(unittest.TestCase):
                 self.assertEqual(actual.dtype, expected.dtype)
                 self.assertEqual(actual.shape, expected.shape)
                 self.assertTrue(np.array_equal(actual, expected), f"mismatch at level {level}")
+
+    def test_pyramid_spanning_many_slabs_matches_reference(self) -> None:
+        # Shard depths 3 (odd: levels carry a plane over to the next slab) and 4, 23 planes, both read paths.
+        cases = [
+            ("image", np.dtype("uint8"), 3, True),
+            ("image", np.dtype("float32"), 4, True),
+            ("image", np.dtype("int16"), 3, False),
+            ("segmentation", np.dtype("uint32"), 3, True),
+            ("segmentation", np.dtype("uint32"), 4, False),
+            # tifffile reads uint64 as numpy's ulonglong variant, which zarr rejects unless normalized.
+            ("segmentation", np.dtype("uint64"), 3, True),
+        ]
+        for kind, dtype, shard_z, mapped in cases:
+            with self.subTest(kind=kind, dtype=dtype.name, shard_z=shard_z, mapped=mapped):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp).resolve()
+                    src = root / "src"
+                    if kind == "segmentation":
+                        arrays = [
+                            _segmentation_plane(idx, 131, 133).astype(dtype)
+                            * dtype.type(2**33 if dtype.itemsize == 8 else 1)
+                            for idx in range(23)
+                        ]
+                    else:
+                        arrays = [_image_plane(idx, 131, 133, dtype) for idx in range(23)]
+                    _write_stack(src, arrays)
+                    request = replace(
+                        _request(root, layers=[LayerInput(name="layer", kind=kind, source_dir=str(src))], slug="many"),
+                        chunk_shape_zyx=(shard_z, 16, 16),
+                        shard_shape_zyx=(shard_z, 32, 48),
+                        compressor="zstd",
+                    )
+                    with patch.object(
+                        convert_module,
+                        "open_tiff_2d_memmap",
+                        wraps=convert_module.open_tiff_2d_memmap if mapped else (lambda _path: None),
+                    ):
+                        convert_dataset(request, library_root=root / "ng", allowed_roots=[root])
+
+                    group = zarr.open_group(str(zarr_root(root / "ng" / "many") / "layer"), mode="r")
+                    expected_levels = _reference_pyramid(np.stack(arrays, axis=0), kind=kind)
+                    self.assertEqual(len(list(group.array_keys())), len(expected_levels))
+                    for level, expected in enumerate(expected_levels):
+                        actual = np.asarray(group[str(level)][:])
+                        self.assertEqual(actual.dtype, expected.dtype)
+                        self.assertTrue(np.array_equal(actual, expected, equal_nan=True), f"level {level}")
+
+    def test_integer_rounding_matches_float_rint(self) -> None:
+        # Every possible 2x2x2 sum for 8/16-bit types; the extremes and random sums for 32-bit ones.
+        rng = np.random.default_rng(5)
+        for dtype, acc_dtype in convert_module._INTEGER_ACCUMULATORS.items():
+            info = np.iinfo(dtype)
+            for shift in (1, 2, 3):
+                low, high = int(info.min) << shift, int(info.max) << shift
+                if dtype.itemsize <= 2:
+                    sums = np.arange(low, high + 1, dtype=np.int64)
+                else:
+                    edges = [np.arange(v - 5000, v + 5001) for v in (low + 5000, (low + high) // 2, high - 5000)]
+                    sums = np.concatenate([*edges, rng.integers(low, high + 1, 1_000_000)])
+                with self.subTest(dtype=dtype.name, shift=shift):
+                    expected = np.clip(np.rint(sums.astype(np.float64) / (1 << shift)), info.min, info.max)
+                    actual = convert_module._rounded_shift(sums.astype(acc_dtype), shift)
+                    self.assertTrue(np.array_equal(actual.astype(dtype), expected.astype(dtype)))
+
+    def test_integer_downsample_matches_float_reference(self) -> None:
+        rng = np.random.default_rng(7)
+        for dtype in convert_module._INTEGER_ACCUMULATORS:
+            info = np.iinfo(dtype)
+            for shape in [(1, 1, 1), (2, 3, 1), (5, 7, 9), (4, 6, 8), (3, 64, 129)]:
+                with self.subTest(dtype=dtype.name, shape=shape):
+                    block = rng.integers(info.min, int(info.max) + 1, shape, dtype=dtype)
+                    block.reshape(-1)[:: max(1, block.size // 5)] = info.max  # extreme sums
+                    self.assertTrue(
+                        np.array_equal(
+                            convert_module._downsample_image_block(block, dtype),
+                            _reference_downsample_image_block(block, dtype),
+                        )
+                    )
+
+    def test_shard_writer_files_match_zarr_python_byte_for_byte(self) -> None:
+        shape = (21, 37, 50)
+        rng = np.random.default_rng(3)
+        for dtype in [np.dtype(name) for name in manifest_module.SUPPORTED_DTYPES]:
+            for compressor in ("zstd", "none"):
+                with self.subTest(dtype=dtype.name, compressor=compressor):
+                    if dtype.kind == "f":
+                        data = rng.normal(0, 100, shape).astype(dtype)
+                        data[0, 0, :5] = np.nan
+                        data[1, 1, :5] = -0.0
+                    else:
+                        info = np.iinfo(dtype)
+                        data = rng.integers(max(info.min, -1000), min(info.max, 1000), shape).astype(dtype)
+                    data[:, :, :20] = 0  # whole chunks and shards equal to the fill value
+                    data[8:16] = 0
+                    settings = {
+                        "chunk_shape_zyx": [4, 8, 8],
+                        "shard_shape_zyx": [8, 16, 24],
+                        "compressor": compressor,
+                        "compressor_level": 1,
+                    }
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        expected_group = zarr.open_group(str(root / "expected"), mode="w", zarr_format=3)
+                        expected = convert_module._create_array(
+                            expected_group, "0", shape=shape, dtype=dtype, settings=settings
+                        )
+                        expected[:] = data
+                        actual_group = zarr.open_group(str(root / "actual"), mode="w", zarr_format=3)
+                        actual = convert_module._create_array(
+                            actual_group, "0", shape=shape, dtype=dtype, settings=settings
+                        )
+                        with ThreadPoolExecutor(max_workers=4) as pool:
+                            writer = ShardWriter(actual, root / "actual" / "0", pool)
+                            futures = []
+                            for z0 in range(0, shape[0], 8):
+                                futures += writer.submit_slab(z0, data[z0 : z0 + 8])
+                            for future in futures:
+                                future.result()
+
+                        def files(base: Path) -> dict[str, bytes]:
+                            return {str(p.relative_to(base)): p.read_bytes() for p in base.rglob("*") if p.is_file()}
+
+                        expected_files = files(root / "expected" / "0")
+                        self.assertGreater(len(expected_files), 2)
+                        self.assertEqual(files(root / "actual" / "0"), expected_files)
 
     def test_conversion_writes_zarr_v3_ome_metadata_and_preserves_labels(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

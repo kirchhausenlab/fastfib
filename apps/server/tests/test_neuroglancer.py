@@ -62,6 +62,7 @@ from fastfib_server.neuroglancer.validation import (
     VoxelSizeNm,
     rebind_cached_validation,
     validate_conversion_input,
+    validation_to_json,
 )
 
 
@@ -213,7 +214,7 @@ class NeuroglancerValidationTests(unittest.TestCase):
         self.assertEqual(result.shape_zyx, (2, 8, 8))
         self.assertEqual([layer.dtype.name for layer in result.layers], ["uint8", "uint32"])
 
-    def test_validation_rejects_mismatched_shapes(self) -> None:
+    def test_validation_rejects_a_layer_larger_than_the_first(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             raw = root / "raw"
@@ -234,7 +235,105 @@ class NeuroglancerValidationTests(unittest.TestCase):
             )
 
         self.assertFalse(result.valid)
-        self.assertTrue(any("XYZ shape mismatch" in reason for reason in result.reasons))
+        self.assertTrue(any("outside the dataset's extent [8, 8, 1]" in reason for reason in result.reasons))
+
+    def test_a_smaller_layer_fits_inside_the_first_at_its_offset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw, crop = root / "raw", root / "crop"
+            _write_stack(raw, [np.zeros((8, 10), dtype=np.uint8)] * 4)
+            _write_stack(crop, [np.zeros((3, 4), dtype=np.uint8)] * 2)
+
+            def validate(offset_xyz):
+                return validate_conversion_input(
+                    _request(
+                        root,
+                        layers=[
+                            LayerInput(name="raw", kind="image", source_dir=str(raw)),
+                            LayerInput(name="crop", kind="segmentation", source_dir=str(crop), offset_xyz=offset_xyz),
+                        ],
+                    ),
+                    library_root=root / "ng",
+                    allowed_roots=[root],
+                )
+
+            # Touching the far corner fits: x 6+4 = 10, y 5+3 = 8, z 2+2 = 4.
+            fits = validate((6, 5, 2))
+            too_far = validate((7, 5, 2))
+            # A smaller layer without an offset sits at the origin.
+            at_origin = validate((0, 0, 0))
+
+        self.assertTrue(fits.valid, fits.reasons)
+        self.assertEqual(fits.shape_zyx, (4, 8, 10))
+        self.assertEqual([layer.offset_zyx for layer in fits.layers], [(0, 0, 0), (2, 5, 6)])
+        payload = validation_to_json(fits)
+        self.assertEqual(payload["xyzShape"], [10, 8, 4])
+        self.assertEqual([layer["xyzOffset"] for layer in payload["layers"]], [[0, 0, 0], [6, 5, 2]])
+        self.assertEqual([layer["xyzShape"] for layer in payload["layers"]], [[10, 8, 4], [4, 3, 2]])
+        self.assertFalse(too_far.valid)
+        self.assertIn("Layer 'crop': XYZ shape [4, 3, 2] at offset [7, 5, 2] ends at [11, 8, 4]", too_far.reasons[0])
+        self.assertTrue(at_origin.valid, at_origin.reasons)
+
+    def test_layer_offsets_are_checked_before_sources_are_opened(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw = root / "raw"
+            _write_stack(raw, [np.zeros((8, 8), dtype=np.uint8)])
+            cases = {
+                "the first layer sets the dataset's extent and must have offset 0, 0, 0": [((1, 0, 0), (0, 0, 0))],
+                "offset values must not be negative": [((0, 0, 0), (0, -1, 0))],
+                "the offset must be three whole numbers": [((0, 0, 0), (0, 1.5, 0))],
+            }
+            results = {}
+            with patch("fastfib_server.neuroglancer.validation.read_tiff_metadata") as read_metadata:
+                for expected, [(first, second)] in cases.items():
+                    results[expected] = validate_conversion_input(
+                        _request(
+                            root,
+                            layers=[
+                                LayerInput(name="raw", kind="image", source_dir=str(raw), offset_xyz=first),
+                                LayerInput(name="crop", kind="image", source_dir=str(raw), offset_xyz=second),
+                            ],
+                        ),
+                        library_root=root / "ng",
+                        allowed_roots=[root],
+                    )
+            read_metadata.assert_not_called()
+
+        for expected, result in results.items():
+            self.assertFalse(result.valid)
+            self.assertIn(expected, result.reasons[0])
+
+    def test_cached_validation_checks_new_offsets_against_the_extent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw, crop = root / "raw", root / "crop"
+            _write_stack(raw, [np.zeros((8, 8), dtype=np.uint8)] * 2)
+            _write_stack(crop, [np.zeros((4, 4), dtype=np.uint8)] * 2)
+
+            def request(offset_xyz):
+                return _request(
+                    root,
+                    layers=[
+                        LayerInput(name="raw", kind="image", source_dir=str(raw)),
+                        LayerInput(name="crop", kind="image", source_dir=str(crop), offset_xyz=offset_xyz),
+                    ],
+                )
+
+            cached = validate_conversion_input(request((0, 0, 0)), library_root=root / "ng", allowed_roots=[root])
+            with patch("fastfib_server.neuroglancer.validation.read_tiff_metadata") as read_metadata:
+                moved = rebind_cached_validation(
+                    request((4, 4, 0)), cached, library_root=root / "ng", allowed_roots=[root]
+                )
+                outside = rebind_cached_validation(
+                    request((5, 0, 0)), cached, library_root=root / "ng", allowed_roots=[root]
+                )
+            read_metadata.assert_not_called()
+
+        self.assertTrue(moved.valid, moved.reasons)
+        self.assertEqual(moved.layers[1].offset_zyx, (0, 4, 4))
+        self.assertFalse(outside.valid)
+        self.assertIn("outside the dataset's extent", outside.reasons[0])
 
     def test_validation_fails_fast_on_first_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1240,6 +1339,97 @@ class NeuroglancerConversionTests(unittest.TestCase):
             self.assertNotIn("size_bytes", loaded)
             root_group = zarr.open_group(str(zarr_root(package)), mode="r")
             self.assertEqual(sorted(name for name, _ in root_group.groups()), ["raw", "segmentation"])
+            # Layers at the origin keep the scale-only transformations and record a zero offset.
+            for group in (raw_group, seg_group):
+                for dataset in group.attrs["ome"]["multiscales"][0]["datasets"]:
+                    self.assertEqual([t["type"] for t in dataset["coordinateTransformations"]], ["scale"])
+            self.assertEqual([layer["offset_xyz"] for layer in loaded["layers"]], [{"x": 0, "y": 0, "z": 0}] * 2)
+
+    def test_a_layer_at_an_offset_is_stored_with_its_own_shape_and_a_translation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw, crop = root / "raw", root / "crop"
+            _write_stack(raw, [np.full((70, 90), idx, dtype=np.uint8) for idx in range(5)])
+            crop_arrays = [np.arange(30 * 20, dtype=np.uint16).reshape(30, 20) + idx for idx in range(3)]
+            _write_stack(crop, crop_arrays)
+
+            manifest = convert_dataset(
+                _request(
+                    root,
+                    layers=[
+                        LayerInput(name="raw", kind="image", source_dir=str(raw)),
+                        LayerInput(name="crop", kind="segmentation", source_dir=str(crop), offset_xyz=(60, 40, 2)),
+                    ],
+                    slug="placed",
+                    include_tiffs=True,
+                ),
+                library_root=root / "ng",
+                allowed_roots=[root],
+            )
+
+            package = root / "ng" / "placed"
+            crop_group = zarr.open_group(str(zarr_root(package) / "crop"), mode="r")
+            raw_group = zarr.open_group(str(zarr_root(package) / "raw"), mode="r")
+            crop_levels = crop_group.attrs["ome"]["multiscales"][0]["datasets"]
+            crop0 = np.asarray(crop_group["0"][:])
+            tiffs = sorted(p.name for p in (package / "placed_tiff" / "crop").iterdir())
+
+        # The dataset keeps the first layer's extent; the crop keeps its own shape and data.
+        self.assertEqual(manifest["shape_xyz"], {"x": 90, "y": 70, "z": 5})
+        self.assertEqual(
+            [layer["shape_xyz"] for layer in manifest["layers"]],
+            [{"x": 90, "y": 70, "z": 5}, {"x": 20, "y": 30, "z": 3}],
+        )
+        self.assertEqual(
+            [layer["offset_xyz"] for layer in manifest["layers"]],
+            [{"x": 0, "y": 0, "z": 0}, {"x": 60, "y": 40, "z": 2}],
+        )
+        np.testing.assert_array_equal(crop0, np.stack(crop_arrays))
+        # Every level carries the same translation, the offset in nm (voxel 5 x 5 x 1 nm, ZYX order).
+        for level, dataset in enumerate(crop_levels):
+            self.assertEqual(
+                dataset["coordinateTransformations"],
+                [
+                    {"type": "scale", "scale": [1.0 * 2**level, 5.0 * 2**level, 5.0 * 2**level]},
+                    {"type": "translation", "translation": [2.0, 200.0, 300.0]},
+                ],
+            )
+        for dataset in raw_group.attrs["ome"]["multiscales"][0]["datasets"]:
+            self.assertEqual([t["type"] for t in dataset["coordinateTransformations"]], ["scale"])
+        self.assertEqual(len(tiffs), 3)
+
+    def test_command_line_places_layers_with_layer_offset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw, crop = root / "raw", root / "crop"
+            _write_stack(raw, [np.zeros((40, 40), dtype=np.uint8)] * 3)
+            _write_stack(crop, [np.ones((10, 10), dtype=np.uint8)] * 2)
+            base = [
+                "--dataset-name",
+                "Placed",
+                "--output-slug",
+                "placed",
+                "--voxel-size",
+                "1,1,1",
+                "--library-root",
+                str(root / "ng"),
+                "--layer",
+                f"raw:image:{raw}",
+                "--layer",
+                f"crop:segmentation:{crop}",
+            ]
+
+            with patch("builtins.print"):
+                convert_module.main([*base, "--layer-offset", "crop:30,25,1"])
+            loaded = read_manifest(manifest_path(root / "ng" / "placed"))
+            with self.assertRaises(SystemExit) as unknown, patch("builtins.print"):
+                convert_module.main([*base, "--layer-offset", "seg:1,1,1"])
+            with self.assertRaises(SystemExit) as malformed, patch("builtins.print"):
+                convert_module.main([*base, "--layer-offset", "crop:1,1"])
+
+        self.assertEqual(loaded["layers"][1]["offset_xyz"], {"x": 30, "y": 25, "z": 1})
+        self.assertIn("names no --layer: seg", str(unknown.exception))
+        self.assertIn("name:x,y,z", str(malformed.exception))
 
     def test_tiffs_are_copied_per_layer_when_asked(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1627,6 +1817,56 @@ class NeuroglancerJobTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(launch.call_count, 1)
+
+    def test_layer_offsets_pass_from_the_request_to_validation_and_the_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw, crop = root / "raw", root / "crop"
+            library_root = root / "ng"
+            _write_stack(raw, [np.zeros((8, 8), dtype=np.uint8)] * 2)
+            _write_stack(crop, [np.zeros((2, 3), dtype=np.uint8)])
+            payload = ConversionRequestModel(
+                dataset_name="Dataset",
+                output_slug="dataset",
+                voxel_size_nm_xyz={"x": 1, "y": 1, "z": 1},
+                layers=[
+                    {"name": "raw", "kind": "image", "source_dir": str(raw)},
+                    {
+                        "name": "crop",
+                        "kind": "segmentation",
+                        "source_dir": str(crop),
+                        "offset_xyz": {"x": 5, "y": 6, "z": 1},
+                    },
+                ],
+                library_root=str(library_root),
+            )
+            with patch("fastfib_server.neuroglancer.api._allowed_roots", return_value=[root]):
+                body = validate_endpoint(payload, x_fastfib_clientid="client-1234")
+                with patch("fastfib_server.neuroglancer.api.jobs_api.launch_or_queue_job") as launch:
+                    start_conversion_endpoint(
+                        payload.model_copy(update={"validation_id": body["validationId"]}),
+                        x_fastfib_clientid="client-1234",
+                        queue=True,
+                    )
+
+        self.assertTrue(body["valid"], body["reasons"])
+        self.assertEqual([layer["xyzOffset"] for layer in body["layers"]], [[0, 0, 0], [5, 6, 1]])
+        job = launch.call_args.args[0]
+        self.assertEqual([layer["offset_xyz"] for layer in job.layers], [[0, 0, 0], [5, 6, 1]])
+        # A request without offsets places every layer at the origin; negative offsets are refused.
+        self.assertEqual(
+            api_module._conversion_input(payload.model_copy(update={"layers": payload.layers[:1]}))
+            .layers[0]
+            .offset_xyz,
+            (0, 0, 0),
+        )
+        with self.assertRaises(ValueError):
+            ConversionRequestModel(
+                dataset_name="Dataset",
+                output_slug="dataset",
+                voxel_size_nm_xyz={"x": 1, "y": 1, "z": 1},
+                layers=[{"name": "raw", "kind": "image", "source_dir": "/data", "offset_xyz": {"x": -1}}],
+            )
 
 
 if __name__ == "__main__":

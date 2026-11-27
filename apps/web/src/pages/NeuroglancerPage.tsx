@@ -21,6 +21,7 @@ import type {
   NeuroglancerLibraryHashtag,
   NeuroglancerManifest,
   NeuroglancerValidationResponse,
+  VoxelOffset,
   VoxelSizeNm,
 } from "../api/neuroglancer";
 import ServerDirectoryPicker from "../components/ServerDirectoryPicker";
@@ -57,6 +58,7 @@ type MetadataEditorState = {
 };
 
 const DEFAULT_VOXEL: VoxelSizeNm = { x: 1, y: 1, z: 1 };
+const NO_OFFSET: VoxelOffset = { x: 0, y: 0, z: 0 };
 const DESCRIPTION_MAX_LENGTH = 10_000;
 // Wait for typing to pause before asking the server for the filtered library.
 const LIBRARY_FILTER_DELAY_MS = 250;
@@ -158,6 +160,7 @@ function cheapConversionError(
   if (![voxel.x, voxel.y, voxel.z].every((value) => Number.isFinite(value) && value > 0)) {
     return "Voxel size values must all be finite and greater than zero.";
   }
+  const extent = validation?.layers.find((item) => item.sourceDir === layers[0]?.sourceDir)?.xyzShape;
   const names = new Set<string>();
   for (const [index, layer] of layers.entries()) {
     const layerName = layer.name.trim();
@@ -170,6 +173,21 @@ function cheapConversionError(
     if (layer.kind === "segmentation" && inspected && !/^u?int\d+$/.test(inspected.dtype)) {
       return `Layer ${layer.name}: segmentation layers require an integer dtype.`;
     }
+    const offset = [layer.offsetXyz.x, layer.offsetXyz.y, layer.offsetXyz.z];
+    if (!offset.every((value) => Number.isInteger(value) && value >= 0)) {
+      return `Layer ${layer.name}: the offset must be whole numbers of voxels, 0 or more.`;
+    }
+    if (index === 0 && offset.some(Boolean)) {
+      return `Layer ${layer.name}: the first layer sets the dataset's extent and must have offset 0, 0, 0.`;
+    }
+    if (
+      index > 0 &&
+      inspected &&
+      extent &&
+      inspected.xyzShape.some((size, axis) => offset[axis] + size > extent[axis])
+    ) {
+      return `Layer ${layer.name}: at ${formatOffset(layer.offsetXyz)} it does not fit inside the first layer (XYZ ${formatShape(extent)}).`;
+    }
   }
   return advancedError;
 }
@@ -178,6 +196,11 @@ function formatShape(shape: { x: number; y: number; z: number } | [number, numbe
   if (!shape) return "unknown";
   if (Array.isArray(shape)) return `${shape[0]} x ${shape[1]} x ${shape[2]}`;
   return `${shape.x} x ${shape.y} x ${shape.z}`;
+}
+
+/** A layer's offset, which is a position, not a size. */
+function formatOffset(offset: VoxelOffset): string {
+  return `X, Y, Z ${offset.x}, ${offset.y}, ${offset.z}`;
 }
 
 /** Month/day/year as "08/21/26". */
@@ -204,7 +227,9 @@ export default function NeuroglancerPage() {
   const [includeTiffs, setIncludeTiffs] = useState(false);
   const [slugTouched, setSlugTouched] = useState(false);
   const [voxel, setVoxel] = useState<VoxelSizeNm>(DEFAULT_VOXEL);
-  const [layers, setLayers] = useState<LayerRow[]>([{ id: "layer_raw", name: "raw", kind: "image", sourceDir: "" }]);
+  const [layers, setLayers] = useState<LayerRow[]>([
+    { id: "layer_raw", name: "raw", kind: "image", sourceDir: "", offsetXyz: { ...NO_OFFSET } },
+  ]);
   const [pickerLayerId, setPickerLayerId] = useState<string | null>(null);
   // Empty until the server's defaults load; converting waits for them.
   const [chunkInput, setChunkInput] = useState("");
@@ -345,7 +370,7 @@ export default function NeuroglancerPage() {
       datasetName,
       outputSlug,
       voxelSizeNmXyz: voxel,
-      layers: layers.map(({ name, kind, sourceDir }) => ({ name, kind, sourceDir })),
+      layers: layers.map(({ name, kind, sourceDir, offsetXyz }) => ({ name, kind, sourceDir, offsetXyz })),
       libraryRoot: requestLibraryRoot,
       overwrite: false,
       chunkShapeZyx: parsedChunk ?? undefined,
@@ -589,7 +614,13 @@ export default function NeuroglancerPage() {
                   onClick={() => {
                     setLayers((prev) => [
                       ...prev,
-                      { id: createId("layer"), name: `layer_${prev.length + 1}`, kind: "image", sourceDir: "" },
+                      {
+                        id: createId("layer"),
+                        name: `layer_${prev.length + 1}`,
+                        kind: "image",
+                        sourceDir: "",
+                        offsetXyz: { ...NO_OFFSET },
+                      },
                     ]);
                     invalidateValidation();
                   }}
@@ -690,6 +721,34 @@ export default function NeuroglancerPage() {
                       >
                         <TrashIcon />
                       </IconButton>
+                    </div>
+                    <div className={styles.layerOffset}>
+                      {(["x", "y", "z"] as const).map((axis) => (
+                        <Field
+                          key={axis}
+                          label={`Offset ${axis.toUpperCase()}`}
+                          unit="voxels"
+                          className={styles.offsetField}
+                          explanation={`Where this layer's first voxel sits inside the first layer, along ${axis.toUpperCase()}. The first layer is at 0 and sets the dataset's extent; a smaller layer, such as a crop, can be placed inside it.`}
+                        >
+                          <NumberInput
+                            min={0}
+                            step={1}
+                            value={layer.offsetXyz[axis]}
+                            onChange={(event) => {
+                              const next = Number.parseFloat(event.target.value);
+                              if (!Number.isFinite(next)) return;
+                              setLayers((prev) =>
+                                prev.map((item) =>
+                                  item.id === layer.id
+                                    ? { ...item, offsetXyz: { ...item.offsetXyz, [axis]: next } }
+                                    : item,
+                                ),
+                              );
+                            }}
+                          />
+                        </Field>
+                      ))}
                     </div>
                   </div>
                 ))}
@@ -1189,7 +1248,12 @@ function DatasetDetail({
                   key={layer.id}
                   className={styles.volumeOption}
                   label={layer.name}
-                  explanation={`Include the ${layer.name} layer when this dataset opens.`}
+                  explanation={
+                    `Include the ${layer.name} layer when this dataset opens.` +
+                    (layer.offset_xyz && Object.values(layer.offset_xyz).some(Boolean)
+                      ? ` It covers XYZ ${formatShape(layer.shape_xyz)} voxels, placed at ${formatOffset(layer.offset_xyz)}.`
+                      : "")
+                  }
                   checked={selectedLayers[layer.id] !== false}
                   onChange={(event) => onToggleLayer(layer.id, event.target.checked)}
                 />
@@ -1249,6 +1313,7 @@ function ValidationResult({ data, layers }: { data: NeuroglancerValidationRespon
             <>
               <span>{layer.kind}</span>
               <span>XYZ {formatShape(inspected.xyzShape)}</span>
+              {Object.values(layer.offsetXyz).some(Boolean) ? <span>at {formatOffset(layer.offsetXyz)}</span> : null}
               <span>{inspected.tifCount} TIFFs</span>
               <span>{inspected.dtype}</span>
             </>

@@ -56,10 +56,19 @@ class VoxelSizeNmModel(BaseModel):
     z: float = Field(..., gt=0)
 
 
+class LayerOffsetModel(BaseModel):
+    """Position of a layer's first voxel in the dataset, in voxels (see validation.LayerInput)."""
+
+    x: int = Field(0, ge=0)
+    y: int = Field(0, ge=0)
+    z: int = Field(0, ge=0)
+
+
 class LayerRequestModel(BaseModel):
     name: str = Field(..., min_length=1)
     kind: Literal["image", "segmentation"]
     source_dir: str = Field(..., min_length=1)
+    offset_xyz: LayerOffsetModel = Field(default_factory=LayerOffsetModel)
 
 
 class ConversionRequestModel(BaseModel):
@@ -194,7 +203,15 @@ def _conversion_input(payload: ConversionRequestModel) -> ConversionInput:
             y=float(payload.voxel_size_nm_xyz.y),
             z=float(payload.voxel_size_nm_xyz.z),
         ),
-        layers=[LayerInput(name=layer.name, kind=layer.kind, source_dir=layer.source_dir) for layer in payload.layers],
+        layers=[
+            LayerInput(
+                name=layer.name,
+                kind=layer.kind,
+                source_dir=layer.source_dir,
+                offset_xyz=(layer.offset_xyz.x, layer.offset_xyz.y, layer.offset_xyz.z),
+            )
+            for layer in payload.layers
+        ],
         overwrite=bool(payload.overwrite),
         chunk_shape_zyx=shape(payload.chunk_shape_zyx),
         shard_shape_zyx=shape(payload.shard_shape_zyx),
@@ -370,7 +387,13 @@ def start_conversion_endpoint(
         output_dir=str(validation.output_dir),
         include_tiffs=bool(request.include_tiffs),
         layers=[
-            {"name": layer.name, "kind": layer.kind, "source_dir": str(layer.source_dir)} for layer in validation.layers
+            {
+                "name": layer.name,
+                "kind": layer.kind,
+                "source_dir": str(layer.source_dir),
+                "offset_xyz": [layer.offset_zyx[2], layer.offset_zyx[1], layer.offset_zyx[0]],
+            }
+            for layer in validation.layers
         ],
     )
     jobs_api.launch_or_queue_job(

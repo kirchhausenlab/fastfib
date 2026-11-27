@@ -7,13 +7,22 @@ without FastAPI through Python or the CLI.
 ## Inputs and output format
 
 Each layer is a folder of naturally ordered 2D TIFF planes with matching shape
-and dtype. All layers in a dataset share volume shape and an explicitly supplied
-XYZ voxel size in nanometers. Image and integer segmentation layers are supported;
-the supported dtypes and conversion defaults live in
+and dtype. All layers in a dataset share an explicitly supplied XYZ voxel size in
+nanometers. Image and integer segmentation layers are supported; the supported
+dtypes and conversion defaults live in
 [manifest.py](../../apps/server/fastfib_server/neuroglancer/manifest.py).
 
+The first layer sets the dataset's extent. Every other layer may be smaller and
+placed inside it at an offset: whole voxels from the dataset's origin to the
+layer's first voxel, XYZ, 0 by default (`LayerInput.offset_xyz`). The first layer
+is at 0, and every layer must fit inside the extent at its offset; a crop and its
+labels can so be shown where they lie in the full volume. Each layer keeps its own
+shape and is stored as converted, without padding.
+
 The output is OME-Zarr v0.5 metadata with sharded Zarr v3 arrays. Array axes are
-ZYX; physical axis names, units, and scale transforms are explicit. An export is
+ZYX; physical axis names, units, and scale transforms are explicit. A layer placed
+at an offset also has a translation, the offset in nanometers, on every pyramid
+level; a layer at 0 has the scale only, as before offsets existed. An export is
 a folder named by its save name, holding only:
 
 ```text
@@ -32,8 +41,9 @@ a folder named by its save name, holding only:
 
 Save names and layer ids use only letters, digits, `.`, `_` and `-`, and do not
 start with `.`; `metadata` is not a layer id. The manifest (`schema_version` 2)
-records layer order, shape, dtype, voxel size, conversion settings, status and
-library metadata; its paths (`layers[].relative_path`, `cover_images[].relative_path`)
+records layer order, shape and offset (`layers[].offset_xyz`, voxels; absent in
+datasets converted before offsets, read as 0), dtype, voxel size, conversion
+settings, status and library metadata; its paths (`layers[].relative_path`, `cover_images[].relative_path`)
 are relative to the `.zarr` folder. zarr-python opens the `.zarr` folder and lists
 only the layers, with a warning that `metadata` is not part of the hierarchy.
 
@@ -52,7 +62,7 @@ Validation separates expensive source inspection from mutable request checks:
 
 | Source inspection | Request preflight |
 | --- | --- |
-| Resolved directories, ordered TIFF list, count, shapes, dtypes, and file signatures | Dataset/save/layer names, order and role, voxel size, conversion settings, library root, overwrite conflicts |
+| Resolved directories, ordered TIFF list, count, shapes, dtypes, and file signatures | Dataset/save/layer names, order and role, layer offsets and extent, voxel size, conversion settings, library root, overwrite conflicts |
 
 Successful API validation returns an opaque `validationId`, scoped to
 `X-FastFIB-ClientId` and held in a short-lived server-process cache. Start rebinds
@@ -62,8 +72,8 @@ inspects again. A token from another client cannot reuse that client's inspectio
 Standalone `convert_dataset()` performs full validation when no result is supplied.
 
 Validation stops at the first error: request metadata, source access, empty
-folders, unsupported dtype/role, cross-layer mismatch, or a remaining inconsistent
-TIFF header. Header inspection uses a two-worker pool, selected from measurements
+folders, unsupported dtype/role, a layer outside the first layer's extent at its
+offset, or a remaining inconsistent TIFF header. Header inspection uses a two-worker pool, selected from measurements
 on a network filesystem.
 
 Changing source paths or source-layer membership invalidates browser validation
@@ -162,7 +172,7 @@ date (MM/DD/YY). The chosen dataset (the first listed by default) is shown on
 the right: its title with the voxel size and dimensions below it, the
 description and hashtags (edited together with the pencil), and its layers
 grouped as Images and Segmentations. The checked layers open together with
-"Open in Neuroglancer".
+"Open in Neuroglancer". The tooltip of a layer placed at an offset gives its size and offset.
 
 Beside the title, a preview shows the cover of one image layer, named on the
 image; segmentation covers are not shown. The arrows step through the image
@@ -208,6 +218,8 @@ uv run fastfib-neuroglancer-convert \
   --description "Optional *Markdown* notes" --hashtag "#mito" \
   --voxel-size 1,1,1 \
   --layer image:image:/path/to/tiffs \
+  --layer labels:segmentation:/path/to/crop_labels \
+  --layer-offset labels:1200,800,350 \
   --library-root /path/to/library \
   --include-tiffs   # optional: also copy the source TIFFs
 ```

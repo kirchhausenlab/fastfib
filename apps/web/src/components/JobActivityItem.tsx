@@ -242,7 +242,11 @@ function getJobDetails(job: JobSummary, doneText: string, pctValue: number): str
       `Dataset: ${job.displayName}`,
       `Output: ${job.outputDir}`,
       `TIFF copies: ${job.includeTiffs ? "included" : "not included"}`,
-      ...job.layers.map((layer) => `${layer.kind} ${layer.name}: ${layer.source_dir}`),
+      ...job.layers.map(
+        (layer) =>
+          `${layer.kind} ${layer.name}: ${layer.source_dir}` +
+          (layer.offset_xyz.some(Boolean) ? ` at X, Y, Z ${layer.offset_xyz.join(", ")}` : ""),
+      ),
     ];
   }
 

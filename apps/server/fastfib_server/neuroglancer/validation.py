@@ -25,6 +25,9 @@ class LayerInput:
     name: str
     kind: str
     source_dir: str
+    # Position of the layer's first voxel in the dataset, in voxels. The first layer sits at 0 and sets the
+    # dataset's extent; every other layer must fit inside it at its offset.
+    offset_xyz: tuple[int, int, int] = (0, 0, 0)
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,7 @@ class LayerValidation:
     dtype: np.dtype
     shape_zyx: tuple[int, int, int]
     file_signatures: tuple[tuple[int, int], ...]
+    offset_zyx: tuple[int, int, int] = (0, 0, 0)
 
 
 @dataclass(frozen=True)
@@ -110,12 +114,42 @@ def _invalid_result(library_root: Path, slug: str, reason: str) -> ValidationRes
     )
 
 
+def _offset_zyx(offset_xyz: Sequence[int]) -> tuple[int, int, int]:
+    x, y, z = offset_xyz
+    return (int(z), int(y), int(x))
+
+
+def _offset_problem(name: str, index: int, offset_xyz: Sequence[int]) -> str | None:
+    if len(offset_xyz) != 3 or not all(isinstance(v, int) and not isinstance(v, bool) for v in offset_xyz):
+        return f"Layer {name!r}: the offset must be three whole numbers of voxels (X, Y, Z)."
+    if any(v < 0 for v in offset_xyz):
+        return f"Layer {name!r}: offset values must not be negative."
+    if index == 0 and any(offset_xyz):
+        return f"Layer {name!r}: the first layer sets the dataset's extent and must have offset 0, 0, 0."
+    return None
+
+
+def _extent_problem(layers: Sequence[tuple[str, tuple[int, int, int], tuple[int, int, int]]]) -> str | None:
+    """Why a layer does not fit inside the first layer's extent at its offset; None when every layer fits.
+    ``layers`` holds (name, shape ZYX, offset ZYX) in request order."""
+    extent = layers[0][1]
+    for name, shape, offset in layers[1:]:
+        end = tuple(o + s for o, s in zip(offset, shape))
+        if any(e > limit for e, limit in zip(end, extent)):
+            return (
+                f"Layer {name!r}: XYZ shape [{shape[2]}, {shape[1]}, {shape[0]}] at offset "
+                f"[{offset[2]}, {offset[1]}, {offset[0]}] ends at [{end[2]}, {end[1]}, {end[0]}], outside the "
+                f"dataset's extent [{extent[2]}, {extent[1]}, {extent[0]}] (the first layer's shape)."
+            )
+    return None
+
+
 def _validate_cheap_fields(
     request: ConversionInput,
     *,
     library_root: Path,
     allowed_roots: Sequence[Path],
-) -> tuple[list[tuple[str, str, Path]], ValidationResult | None]:
+) -> tuple[list[tuple[str, str, Path, tuple[int, int, int]]], ValidationResult | None]:
     """Validate fields that do not require opening source TIFFs, returning the first error."""
     slug = request.output_slug.strip()
     if not request.dataset_name.strip():
@@ -153,7 +187,7 @@ def _validate_cheap_fields(
     except ValueError:
         return [], _invalid_result(library_root, slug, "Save name resolves outside the Neuroglancer library root.")
 
-    resolved_layers: list[tuple[str, str, Path]] = []
+    resolved_layers: list[tuple[str, str, Path, tuple[int, int, int]]] = []
     seen_names: set[str] = set()
     for idx, layer in enumerate(request.layers):
         name = layer.name.strip()
@@ -168,16 +202,19 @@ def _validate_cheap_fields(
         seen_names.add(name)
         if layer.kind not in LAYER_KINDS:
             return [], _invalid_result(library_root, slug, f"Layer {name!r} has invalid kind {layer.kind!r}.")
+        problem = _offset_problem(name, idx, layer.offset_xyz)
+        if problem:
+            return [], _invalid_result(library_root, slug, problem)
         try:
             source_dir = require_path(layer.source_dir, allowed_roots, "dir", f"Layer {name!r} source")
         except PathRejected as exc:
             return [], _invalid_result(library_root, slug, str(exc.detail))
-        resolved_layers.append((name, layer.kind, source_dir))
+        resolved_layers.append((name, layer.kind, source_dir, _offset_zyx(layer.offset_xyz)))
 
     # Overwriting deletes the dataset folder: it must not be, hold or lie inside a source folder, and
     # what is already there must be a dataset of an earlier conversion.
     problem = outputs_overlap_problem(
-        [output_dir], [source_dir for _, _, source_dir in resolved_layers]
+        [output_dir], [source_dir for _, _, source_dir, _ in resolved_layers]
     ) or replace_dataset_problem(output_dir)
     if problem:
         return [], _invalid_result(library_root, slug, problem)
@@ -245,8 +282,8 @@ def validate_conversion_input(
     if invalid is not None:
         return invalid
 
-    first_metadata: list[tuple[str, str, Path, list[Path], tuple[int, int], np.dtype]] = []
-    for name, kind, source_dir in resolved_layers:
+    first_metadata: list[tuple[str, str, Path, list[Path], tuple[int, int], np.dtype, tuple[int, int, int]]] = []
+    for name, kind, source_dir, offset_zyx in resolved_layers:
         try:
             tiff_paths = list_top_level_tiffs_natural(source_dir)
         except PermissionError:
@@ -284,28 +321,22 @@ def validate_conversion_input(
                 slug,
                 f"Layer {name!r}: segmentation layers must use an integer dtype, got {dtype_name!r}.",
             )
-        first_metadata.append((name, kind, source_dir, tiff_paths, shape2d, dtype))
+        first_metadata.append((name, kind, source_dir, tiff_paths, shape2d, dtype, offset_zyx))
 
-    expected_count = len(first_metadata[0][3])
-    expected_shape2d = first_metadata[0][4]
-    for name, _kind, _source_dir, tiff_paths, shape2d, _dtype in first_metadata[1:]:
-        if len(tiff_paths) != expected_count or shape2d != expected_shape2d:
-            expected_zyx = (expected_count, *expected_shape2d)
-            actual_zyx = (len(tiff_paths), *shape2d)
-            return _invalid_result(
-                library_root,
-                slug,
-                f"Layer {name!r}: XYZ shape mismatch. Expected "
-                f"[{expected_zyx[2]}, {expected_zyx[1]}, {expected_zyx[0]}], got "
-                f"[{actual_zyx[2]}, {actual_zyx[1]}, {actual_zyx[0]}].",
-            )
+    problem = _extent_problem(
+        [(name, (len(paths), *shape2d), offset) for name, _kind, _dir, paths, shape2d, _dtype, offset in first_metadata]
+    )
+    if problem:
+        return _invalid_result(library_root, slug, problem)
 
     executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="neuroglancer-validate")
     futures: set[Future[str | None]] = set()
+    # Interleaved across layers, slice by slice; each layer has its own slice count.
     metadata_tasks = (
         (name, paths[path_index], shape2d, dtype)
-        for path_index in range(1, expected_count)
-        for name, _kind, _source_dir, paths, shape2d, dtype in first_metadata
+        for path_index in range(1, max(len(item[3]) for item in first_metadata))
+        for name, _kind, _source_dir, paths, shape2d, dtype, _offset in first_metadata
+        if path_index < len(paths)
     )
     shutdown_early = False
     try:
@@ -335,7 +366,7 @@ def validate_conversion_input(
             executor.shutdown(wait=True)
 
     validated_layers: list[LayerValidation] = []
-    for name, kind, source_dir, paths, shape2d, dtype in first_metadata:
+    for name, kind, source_dir, paths, shape2d, dtype, offset_zyx in first_metadata:
         try:
             signatures = tuple(_file_signature(path) for path in paths)
         except OSError as exc:
@@ -349,6 +380,7 @@ def validate_conversion_input(
                 dtype=dtype,
                 shape_zyx=(len(paths), int(shape2d[0]), int(shape2d[1])),
                 file_signatures=signatures,
+                offset_zyx=offset_zyx,
             )
         )
     return _result_from_layers(request, library_root, validated_layers)
@@ -371,7 +403,7 @@ def rebind_cached_validation(
         return invalid
     cached_by_source = {layer.source_dir: layer for layer in cached.layers}
     rebound: list[LayerValidation] = []
-    for name, kind, source_dir in resolved_layers:
+    for name, kind, source_dir, offset_zyx in resolved_layers:
         source = cached_by_source.get(source_dir)
         if source is None:
             return None
@@ -398,18 +430,12 @@ def rebind_cached_validation(
                 dtype=source.dtype,
                 shape_zyx=source.shape_zyx,
                 file_signatures=source.file_signatures,
+                offset_zyx=offset_zyx,
             )
         )
-    expected_shape = rebound[0].shape_zyx
-    for layer in rebound[1:]:
-        if layer.shape_zyx != expected_shape:
-            return _invalid_result(
-                library_root,
-                request.output_slug.strip(),
-                f"Layer {layer.name!r}: XYZ shape mismatch. Expected "
-                f"[{expected_shape[2]}, {expected_shape[1]}, {expected_shape[0]}], got "
-                f"[{layer.shape_zyx[2]}, {layer.shape_zyx[1]}, {layer.shape_zyx[0]}].",
-            )
+    problem = _extent_problem([(layer.name, layer.shape_zyx, layer.offset_zyx) for layer in rebound])
+    if problem:
+        return _invalid_result(library_root, request.output_slug.strip(), problem)
     return _result_from_layers(request, library_root, rebound)
 
 
@@ -428,6 +454,7 @@ def validation_to_json(result: ValidationResult) -> dict:
                 "tifCount": len(layer.tiff_paths),
                 "dtype": layer.dtype.name,
                 "xyzShape": [layer.shape_zyx[2], layer.shape_zyx[1], layer.shape_zyx[0]],
+                "xyzOffset": [layer.offset_zyx[2], layer.offset_zyx[1], layer.offset_zyx[0]],
             }
             for layer in result.layers
         ],

@@ -286,11 +286,24 @@ def _scale_for_level(voxel_size_nm_xyz: dict[str, float], level: int) -> list[fl
     ]
 
 
+def _level_transformations(
+    voxel_size_nm_xyz: dict[str, float], level: int, offset_zyx: tuple[int, int, int]
+) -> list[dict[str, Any]]:
+    """A pyramid level's scale and, for a layer placed at an offset, its translation: the offset in nm,
+    the same on every level so all levels start where level 0 does. A layer at 0 keeps the scale only."""
+    transformations: list[dict[str, Any]] = [{"type": "scale", "scale": _scale_for_level(voxel_size_nm_xyz, level)}]
+    if any(offset_zyx):
+        nm_zyx = (float(voxel_size_nm_xyz["z"]), float(voxel_size_nm_xyz["y"]), float(voxel_size_nm_xyz["x"]))
+        transformations.append({"type": "translation", "translation": [o * s for o, s in zip(offset_zyx, nm_zyx)]})
+    return transformations
+
+
 def _ome_multiscales_metadata(
     *,
     layer_name: str,
     levels: int,
     voxel_size_nm_xyz: dict[str, float],
+    offset_zyx: tuple[int, int, int] = (0, 0, 0),
 ) -> dict[str, Any]:
     return {
         "version": "0.5",
@@ -306,9 +319,7 @@ def _ome_multiscales_metadata(
                 "datasets": [
                     {
                         "path": str(level),
-                        "coordinateTransformations": [
-                            {"type": "scale", "scale": _scale_for_level(voxel_size_nm_xyz, level)}
-                        ],
+                        "coordinateTransformations": _level_transformations(voxel_size_nm_xyz, level, offset_zyx),
                     }
                     for level in range(levels)
                 ],
@@ -760,7 +771,7 @@ def _write_layer(
         arrays.append(_create_array(group, str(level), shape=shape, dtype=layer.dtype, settings=settings))
 
     ome_metadata = _ome_multiscales_metadata(
-        layer_name=layer.name, levels=len(shapes), voxel_size_nm_xyz=voxel_size_nm_xyz
+        layer_name=layer.name, levels=len(shapes), voxel_size_nm_xyz=voxel_size_nm_xyz, offset_zyx=layer.offset_zyx
     )
     group.attrs["ome"] = ome_metadata
     # Keep multiscales mirrored at the group root for tools that still expect
@@ -797,6 +808,10 @@ def _write_layer(
             for mapped in mapped_planes:
                 close_tiff_memmap(mapped)
 
+    return _layer_manifest_entry(layer, multiscale_levels=len(shapes))
+
+
+def _layer_manifest_entry(layer: LayerValidation, *, multiscale_levels: int) -> dict[str, Any]:
     return {
         "id": layer.name,
         "name": layer.name,
@@ -804,7 +819,9 @@ def _write_layer(
         "relative_path": layer.name,
         "dtype": layer.dtype.name,
         "shape_xyz": shape_xyz_dict(layer.shape_zyx),
-        "multiscale_levels": len(shapes),
+        # Voxels from the dataset's origin to the layer's first voxel (see validation.LayerInput).
+        "offset_xyz": shape_xyz_dict(layer.offset_zyx),
+        "multiscale_levels": multiscale_levels,
         "rendering": {
             "default_visible": True,
             "volume_render": layer.kind == "segmentation",
@@ -867,23 +884,7 @@ def convert_dataset(
     zarr_dir = zarr_root(staging_dir, slug)
     write_root_group(zarr_dir)
     voxel = voxel_size_dict(request.voxel_size_nm_xyz.x, request.voxel_size_nm_xyz.y, request.voxel_size_nm_xyz.z)
-    initial_layers = [
-        {
-            "id": layer.name,
-            "name": layer.name,
-            "kind": layer.kind,
-            "relative_path": layer.name,
-            "dtype": layer.dtype.name,
-            "shape_xyz": shape_xyz_dict(layer.shape_zyx),
-            "multiscale_levels": 0,
-            "rendering": {
-                "default_visible": True,
-                "volume_render": layer.kind == "segmentation",
-                **({"hide_zero": True} if layer.kind == "segmentation" else {}),
-            },
-        }
-        for layer in validation.layers
-    ]
+    initial_layers = [_layer_manifest_entry(layer, multiscale_levels=0) for layer in validation.layers]
     manifest = make_base_manifest(
         dataset_id=slug,
         slug=slug,
@@ -995,6 +996,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--output-slug", required=True)
     parser.add_argument("--voxel-size", required=True, help="Voxel size as x,y,z in nm.")
     parser.add_argument("--layer", action="append", required=True, help="Layer as name:kind:/absolute/source_dir")
+    parser.add_argument(
+        "--layer-offset",
+        action="append",
+        default=[],
+        help="Place a smaller layer inside the first one, as name:x,y,z in voxels; repeatable. Default 0,0,0.",
+    )
     parser.add_argument("--library-root", default=os.environ.get("FASTFIB_NEUROGLANCER_ROOT"))
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--description", default="", help="Markdown description shown in the library.")
@@ -1014,13 +1021,26 @@ def main(argv: list[str] | None = None) -> None:
     from fastfib_server.neuroglancer.validation import LayerInput, VoxelSizeNm
     from fastfib_server.neuroglancer.manifest import default_library_root
 
+    offsets: dict[str, tuple[int, int, int]] = {}
+    for raw in args.layer_offset:
+        try:
+            name, values = raw.split(":", 1)
+            ox, oy, oz = (int(part) for part in values.split(","))
+        except ValueError as exc:
+            raise SystemExit("--layer-offset must be formatted as name:x,y,z with whole numbers") from exc
+        if name in offsets:
+            raise SystemExit(f"--layer-offset given twice for layer {name!r}")
+        offsets[name] = (ox, oy, oz)
+
     layers = []
     for raw in args.layer:
         try:
             name, kind, source = raw.split(":", 2)
         except ValueError as exc:
             raise SystemExit("--layer must be formatted as name:kind:/absolute/source_dir") from exc
-        layers.append(LayerInput(name=name, kind=kind, source_dir=source))
+        layers.append(LayerInput(name=name, kind=kind, source_dir=source, offset_xyz=offsets.pop(name, (0, 0, 0))))
+    if offsets:
+        raise SystemExit(f"--layer-offset names no --layer: {', '.join(sorted(offsets))}")
 
     root = Path(args.library_root).expanduser().resolve() if args.library_root else default_library_root()
     result = convert_dataset(

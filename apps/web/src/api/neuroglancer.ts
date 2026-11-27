@@ -16,10 +16,15 @@ export type NeuroglancerConfig = {
   };
 };
 
+/** Voxels from the dataset's origin to a layer's first voxel. */
+export type VoxelOffset = { x: number; y: number; z: number };
+
 export type NeuroglancerLayerInput = {
   name: string;
   kind: NeuroglancerLayerKind;
   sourceDir: string;
+  /** The first layer sits at 0 and sets the dataset's extent; every other layer must fit inside it. */
+  offsetXyz: VoxelOffset;
 };
 
 export type NeuroglancerConversionPayload = {
@@ -49,6 +54,7 @@ type NeuroglancerValidationLayer = {
   tifCount: number;
   dtype: string;
   xyzShape: [number, number, number];
+  xyzOffset: [number, number, number];
 };
 
 export type NeuroglancerConflict = { outputDir: string; slug: string };
@@ -72,6 +78,8 @@ type NeuroglancerManifestLayer = {
   relative_path: string;
   dtype: string;
   shape_xyz: { x: number; y: number; z: number };
+  /** Absent in datasets converted before layers could be placed; read it as 0, 0, 0. */
+  offset_xyz?: VoxelOffset;
   multiscale_levels: number;
   rendering?: Record<string, unknown>;
 };
@@ -136,6 +144,7 @@ function toServerPayload(payload: NeuroglancerConversionPayload) {
       name: layer.name,
       kind: layer.kind,
       source_dir: layer.sourceDir,
+      offset_xyz: layer.offsetXyz,
     })),
     library_root: payload.libraryRoot ?? undefined,
     overwrite: payload.overwrite,

@@ -31,7 +31,7 @@ describe("Neuroglancer job progress", () => {
       libraryRoot: "/data/library",
       outputDir: "/data/library/dataset",
       includeTiffs: false,
-      layers: [{ name: "raw", kind: "image", source_dir: "/data/raw" }],
+      layers: [{ name: "raw", kind: "image", source_dir: "/data/raw", offset_xyz: [0, 0, 0] }],
     };
 
     render(<JobActivityItem job={job} nowMs={Date.now()} queuePosition={null} onStop={vi.fn()} onRemove={vi.fn()} />);

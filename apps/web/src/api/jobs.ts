@@ -63,7 +63,12 @@ export type NeuroglancerConvertJobSummary = {
   outputDir: string;
   /** The export also holds a copy of each layer's source TIFFs (<name>_tiff/). */
   includeTiffs: boolean;
-  layers: Array<{ name: string; kind: "image" | "segmentation"; source_dir: string }>;
+  layers: Array<{
+    name: string;
+    kind: "image" | "segmentation";
+    source_dir: string;
+    offset_xyz: [number, number, number];
+  }>;
 };
 
 export type AlignJobSummary = {

@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({
   start: vi.fn(),
 }));
 const refreshJobs = vi.hoisted(() => vi.fn());
+// Folders the directory picker hands out, in order; "/data/source" once they run out.
+const picker = vi.hoisted(() => ({ paths: [] as string[] }));
 
 vi.mock("../api/neuroglancer", async (importOriginal) => {
   const original = await importOriginal<typeof import("../api/neuroglancer")>();
@@ -28,7 +30,9 @@ vi.mock("../components/JobsProvider", () => ({
 
 vi.mock("../components/ServerDirectoryPicker", () => ({
   default: ({ open, onSelect }: { open: boolean; onSelect: (path: string) => void }) =>
-    open ? <button onClick={() => onSelect("/data/source")}>Select test directory</button> : null,
+    open ? (
+      <button onClick={() => onSelect(picker.paths.shift() ?? "/data/source")}>Select test directory</button>
+    ) : null,
 }));
 
 import NeuroglancerPage from "./NeuroglancerPage";
@@ -47,6 +51,7 @@ const validationResponse = {
       tifCount: 2,
       dtype: "uint8",
       xyzShape: [8, 8, 2],
+      xyzOffset: [0, 0, 0],
     },
   ],
   libraryRoot: "/data/library",
@@ -57,6 +62,7 @@ const validationResponse = {
 describe("Neuroglancer conversion workflow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    picker.paths = [];
     api.fetchConfig.mockResolvedValue({
       libraryRoot: "/data/library",
       defaults: {
@@ -106,6 +112,123 @@ describe("Neuroglancer conversion workflow", () => {
     });
     expect(screen.getByRole("radio", { name: "Convert" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByLabelText("Convert TIFF stacks")).toBeVisible();
+  });
+
+  it("places a smaller layer inside the first one at its offset", async () => {
+    picker.paths = ["/data/volume", "/data/crop"];
+    api.validate.mockResolvedValue({
+      ...validationResponse,
+      layers: [
+        {
+          name: "raw",
+          kind: "image",
+          sourceDir: "/data/volume",
+          tifCount: 2,
+          dtype: "uint8",
+          xyzShape: [8, 8, 2],
+          xyzOffset: [0, 0, 0],
+        },
+        {
+          name: "layer_2",
+          kind: "segmentation",
+          sourceDir: "/data/crop",
+          tifCount: 1,
+          dtype: "uint8",
+          xyzShape: [4, 4, 1],
+          xyzOffset: [2, 3, 1],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/neuroglancer"]}>
+        <NeuroglancerPage />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("radio", { name: "Convert" }));
+    await user.click(screen.getByRole("button", { name: "Add layer" }));
+    for (const choose of screen.getAllByRole("button", { name: "Choose" })) {
+      await user.click(choose);
+      await user.click(screen.getByRole("button", { name: "Select test directory" }));
+    }
+    for (const [axis, value] of [
+      ["X", "2"],
+      ["Y", "3"],
+      ["Z", "1"],
+    ]) {
+      const field = screen.getAllByRole("spinbutton", { name: new RegExp(`^Offset ${axis}`) })[1];
+      await user.clear(field);
+      await user.type(field, value);
+    }
+    await user.click(screen.getByRole("button", { name: "Validate" }));
+    expect(await screen.findByText("at X, Y, Z 2, 3, 1")).toBeInTheDocument();
+    expect(api.validate.mock.calls[0][0].layers).toEqual([
+      expect.objectContaining({ sourceDir: "/data/volume", offsetXyz: { x: 0, y: 0, z: 0 } }),
+      expect.objectContaining({ sourceDir: "/data/crop", offsetXyz: { x: 2, y: 3, z: 1 } }),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Convert" }));
+    await waitFor(() => expect(api.start).toHaveBeenCalledTimes(1));
+    expect(api.start.mock.calls[0][0].layers[1].offsetXyz).toEqual({ x: 2, y: 3, z: 1 });
+  });
+
+  it("explains an offset the dataset cannot take", async () => {
+    picker.paths = ["/data/volume", "/data/crop"];
+    api.validate.mockResolvedValue({
+      ...validationResponse,
+      layers: [
+        {
+          name: "raw",
+          kind: "image",
+          sourceDir: "/data/volume",
+          tifCount: 2,
+          dtype: "uint8",
+          xyzShape: [8, 8, 2],
+          xyzOffset: [0, 0, 0],
+        },
+        {
+          name: "layer_2",
+          kind: "image",
+          sourceDir: "/data/crop",
+          tifCount: 1,
+          dtype: "uint8",
+          xyzShape: [4, 4, 1],
+          xyzOffset: [0, 0, 0],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/neuroglancer"]}>
+        <NeuroglancerPage />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("radio", { name: "Convert" }));
+    await user.click(screen.getByRole("button", { name: "Add layer" }));
+    for (const choose of screen.getAllByRole("button", { name: "Choose" })) {
+      await user.click(choose);
+      await user.click(screen.getByRole("button", { name: "Select test directory" }));
+    }
+    await user.click(screen.getByRole("button", { name: "Validate" }));
+    await screen.findByText("Conversion validation");
+
+    const cropX = screen.getAllByRole("spinbutton", { name: /^Offset X/ })[1];
+    await user.clear(cropX);
+    await user.type(cropX, "5");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Layer layer_2: at X, Y, Z 5, 0, 0 it does not fit inside the first layer (XYZ 8 x 8 x 2).",
+    );
+
+    await user.clear(cropX);
+    await user.type(cropX, "4");
+    const firstY = screen.getAllByRole("spinbutton", { name: /^Offset Y/ })[0];
+    await user.clear(firstY);
+    await user.type(firstY, "1");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Layer raw: the first layer sets the dataset's extent and must have offset 0, 0, 0.",
+    );
   });
 
   it("discards an in-flight validation response after source data changes", async () => {

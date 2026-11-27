@@ -128,6 +128,17 @@
   flex-wrap: wrap;
 }
 
+.layerOffset {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.offsetField {
+  flex: 0 0 120px;
+}
+
 .libraryToolbar {
   display: flex;
   align-items: end;

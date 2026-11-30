@@ -374,15 +374,6 @@
   </div>
 </section>
 
-<section class="section" id="updates">
-  <div class="container is-max-desktop">
-    <h2 class="title is-3 has-text-centered">Updates</h2>
-    <div class="section-body">
-      <p>When a new version is available, FastFIB asks when it starts. Press <kbd>Enter</kbd> to update.</p>
-    </div>
-  </div>
-</section>
-
 <section class="section" id="troubleshooting">
   <div class="container is-max-desktop">
     <h2 class="title is-3 has-text-centered">Troubleshooting</h2>
@@ -413,6 +404,12 @@
     <summary>Installing takes very long</summary>
     <p>If the install folder is on a network drive (as a home folder often is), installing writes about 9 GB
       over the network and can take 15 minutes or more.</p>
+  </details>
+  <details id="updates">
+    <summary>How do I update FastFIB?</summary>
+    <p>When a new version is available, FastFIB asks when it starts. Press <kbd>Enter</kbd> to update.
+      To update at another time, close FastFIB, open a terminal, paste
+      <code class="inline">~/.local/bin/fastfib update</code>, and press <kbd>Enter</kbd>.</p>
   </details>
   <details>
     <summary>How do I remove FastFIB?</summary>

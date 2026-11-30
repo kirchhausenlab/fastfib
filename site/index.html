@@ -8,8 +8,9 @@
 <link rel="icon" href="fastfib.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&family=Noto+Sans:ital,wght@0,400;0,600;0,700;1,400&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/academicons/1.9.4/css/academicons.min.css">
 <style>
   :root {
     --bg: #ffffff;
@@ -60,9 +61,9 @@
     margin: 0;
     background: var(--bg);
     color: var(--text);
-    font: 17px/1.65 "Noto Sans", system-ui, -apple-system, "Segoe UI", Ubuntu, Roboto, sans-serif;
+    font: 18px/1.65 system-ui, -apple-system, "Segoe UI", Ubuntu, Roboto, sans-serif;
   }
-  .container { max-width: 1000px; margin: 0 auto; padding: 0 24px; }
+  .container { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
   a { color: var(--link); text-decoration: none; }
   a:hover { text-decoration: underline; }
   p { margin: 10px 0; }
@@ -71,18 +72,18 @@
   .hero { text-align: center; padding: 64px 0 40px; }
   .hero-logo { width: 96px; height: 96px; display: block; margin: 0 auto 14px; }
   .publication-title {
-    font-family: "Google Sans", "Noto Sans", system-ui, sans-serif;
+    font-family: "Google Sans", system-ui, sans-serif;
     font-weight: 500; font-size: 2.6rem; line-height: 1.2;
-    color: var(--strong); margin: 0 auto; max-width: 900px;
+    color: var(--strong); margin: 0 auto; max-width: 1040px;
   }
   .publication-authors {
-    font-family: "Google Sans", "Noto Sans", system-ui, sans-serif;
+    font-family: "Google Sans", system-ui, sans-serif;
     font-size: 1.25rem; line-height: 1.5; color: var(--strong);
     margin: 22px 0 0; padding: 0; list-style: none;
     display: flex; flex-wrap: wrap; justify-content: center; column-gap: 1.4em;
   }
   .publication-affiliations {
-    font-family: "Google Sans", "Noto Sans", system-ui, sans-serif;
+    font-family: "Google Sans", system-ui, sans-serif;
     font-size: 1.05rem; line-height: 1.5; color: var(--muted);
     margin: 12px 0 0; padding: 0; list-style: none;
   }
@@ -95,7 +96,7 @@
     display: inline-flex; align-items: center; gap: 8px;
     background: var(--button); color: var(--button-text);
     border-radius: 9999px; padding: 9px 20px;
-    font: 500 1rem "Noto Sans", system-ui, sans-serif;
+    font: 500 1rem system-ui, sans-serif;
     text-decoration: none; white-space: nowrap;
   }
   a.link-button:hover { background: var(--button-hover); text-decoration: none; }
@@ -107,34 +108,13 @@
   .section { padding: 48px 0; }
   .section.band { background: var(--band); }
   .section-title, main h2 {
-    font-family: "Google Sans", "Noto Sans", system-ui, sans-serif;
+    font-family: "Google Sans", system-ui, sans-serif;
     font-weight: 500; font-size: 2rem; line-height: 1.2;
     color: var(--strong); text-align: center; margin: 0 0 24px;
   }
-  .content { max-width: 820px; margin: 0 auto; }
+  .content { max-width: 1040px; margin: 0 auto; }
   .content.justified p { text-align: justify; }
 
-  .pipeline {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;
-    margin: 28px auto 0; padding: 0; list-style: none; counter-reset: stage;
-  }
-  .pipeline li {
-    counter-increment: stage;
-    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-    padding: 16px 16px 14px; position: relative;
-  }
-  .pipeline li::before {
-    content: counter(stage);
-    display: inline-grid; place-items: center;
-    width: 28px; height: 28px; border-radius: 50%;
-    background: var(--accent); color: var(--accent-text);
-    font-weight: 700; font-size: 0.9rem; margin-bottom: 6px;
-  }
-  .pipeline .stage-name {
-    display: block; font-family: "Google Sans", "Noto Sans", system-ui, sans-serif;
-    font-weight: 500; font-size: 1.15rem; color: var(--strong);
-  }
-  .pipeline .stage-text { display: block; color: var(--muted); font-size: 0.95rem; line-height: 1.5; margin-top: 4px; }
 
   /* Install and run instructions */
   main h2 { margin-top: 56px; }
@@ -180,7 +160,7 @@
     flex: none; min-width: 130px;
     border: 0; border-radius: 8px; cursor: pointer;
     background: var(--accent); color: var(--accent-text);
-    font: 700 1.1rem "Noto Sans", system-ui, sans-serif; padding: 0 22px;
+    font: 700 1.1rem system-ui, sans-serif; padding: 0 22px;
   }
   button.copy:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
   button.copy.done { background: var(--ok); }
@@ -210,9 +190,6 @@
     background: var(--band); color: var(--muted); font-size: 0.92rem;
     text-align: center; padding: 32px 0 40px; margin-top: 64px;
   }
-  @media (max-width: 860px) {
-    .pipeline { grid-template-columns: repeat(2, 1fr); }
-  }
   @media (max-width: 760px) {
     .container { padding: 0 16px; }
     .hero { padding: 40px 0 28px; }
@@ -225,9 +202,6 @@
     button.copy { padding: 12px; }
     ol.steps > li { padding-left: 54px; }
     .content.justified p { text-align: left; }
-  }
-  @media (max-width: 460px) {
-    .pipeline { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -248,17 +222,19 @@
     </ul>
     <p class="publication-note"><sup>#</sup>Equal contribution, alphabetical order. <sup>*</sup>Corresponding author.</p>
     <ul class="publication-links">
-      <!-- Paper: replace this <li> with a link once the paper is public. -->
+      <!-- Paper and bioRxiv: replace each <span> with an <a class="link-button" href="..."> once public. -->
       <li><span class="link-button is-disabled" aria-disabled="true" title="The paper is not public yet">
         <i class="fa-solid fa-file-pdf" aria-hidden="true"></i>Paper <span class="soon">(coming soon)</span></span></li>
+      <li><span class="link-button is-disabled" aria-disabled="true" title="The preprint is not public yet">
+        <i class="ai ai-biorxiv" aria-hidden="true"></i>bioRxiv</span></li>
+      <li><a class="link-button" href="https://zenodo.org/uploads/24668234">
+        <i class="fa-solid fa-video" aria-hidden="true"></i>Videos</a></li>
       <li><a class="link-button" href="https://github.com/kirchhausenlab/fastfib">
         <i class="fa-brands fa-github" aria-hidden="true"></i>Code</a></li>
       <li><a class="link-button" href="https://kirchhausenlab.github.io/tklab_data_explorer/projects/fastfib/">
         <i class="fa-solid fa-database" aria-hidden="true"></i>Data</a></li>
       <li><a class="link-button" href="#install">
         <i class="fa-solid fa-download" aria-hidden="true"></i>Install</a></li>
-      <li><a class="link-button" href="#run">
-        <i class="fa-solid fa-play" aria-hidden="true"></i>Run</a></li>
     </ul>
   </div>
 </header>
@@ -285,26 +261,6 @@
         Ectosome budding profiles were observed at the plasma membrane but not at endosomal membranes,
         consistent with their origin at the cell surface and subsequent internalization.</p>
     </div>
-  </div>
-</section>
-
-<section class="section" id="software">
-  <div class="container">
-    <h2 class="section-title">The FastFIB software</h2>
-    <div class="content justified">
-      <p>FastFIB processes FIB-SEM volumes. It prepares the image stacks, aligns the slices, denoises and
-        deblurs them with self-supervised neural networks, and shows the result in
-        <a href="https://github.com/google/neuroglancer">Neuroglancer</a>. It runs on a Linux computer with an
-        NVIDIA graphics card, in the web browser or from the command line.</p>
-      <p>Volumes processed with FastFIB can be browsed in the
-        <a href="https://kirchhausenlab.github.io/tklab_data_explorer/projects/fastfib/">data explorer</a>.</p>
-    </div>
-    <ol class="pipeline content">
-      <li><span class="stage-name">Prepare</span><span class="stage-text">Read TIFF slices and write them in the form the next steps use.</span></li>
-      <li><span class="stage-name">Align</span><span class="stage-text">Register the slices, including paired InLens and ESB volumes.</span></li>
-      <li><span class="stage-name">Denoise &amp; deblur</span><span class="stage-text">Self-supervised neural networks, fine-tuned on your own data.</span></li>
-      <li><span class="stage-name">View</span><span class="stage-text">Convert and open the volumes in Neuroglancer.</span></li>
-    </ol>
   </div>
 </section>
 
@@ -495,7 +451,7 @@
   <h2>Updates</h2>
   <p>When a new version is available, FastFIB asks when it starts. Press <kbd>Enter</kbd> to update.</p>
 
-  <h2>Problems?</h2>
+  <h2 id="troubleshooting">Troubleshooting</h2>
   <details>
     <summary>It does not work on my Mac, Windows computer, tablet or phone</summary>
     <p>FastFIB only runs on Linux computers with an NVIDIA graphics card. It cannot be installed on a Mac,
@@ -509,8 +465,9 @@
   <details>
     <summary>Nothing happens when I click the icon</summary>
     <p>Open a terminal, paste <code class="inline">~/.local/bin/fastfib</code>, and press <kbd>Enter</kbd>.
-      If that does not work either, send the developers the file <code class="inline">logs/launcher.log</code>
-      in the install folder (<code class="inline">~/.local/share/fastfib</code> unless you chose another).</p>
+      This command works wherever you installed FastFIB. If that does not work either, send the developers the file
+      <code class="inline">logs/launcher.log</code> in the install folder
+      (<code class="inline">~/.local/share/fastfib</code> unless you chose another).</p>
   </details>
   <details>
     <summary>The browser did not open</summary>
@@ -519,20 +476,26 @@
   </details>
   <details>
     <summary>Installing takes very long</summary>
-    <p>If your home folder is on a network drive, installing writes about 8.5 GB over the network and can take
-      15 minutes or more. Let it finish.</p>
+    <p>If the install folder is on a network drive (as a home folder often is), installing writes about 9 GB
+      over the network and can take 15 minutes or more.</p>
   </details>
   <details>
     <summary>How do I remove FastFIB?</summary>
     <p>Close FastFIB, open a terminal, paste <code class="inline">~/.local/bin/fastfib uninstall</code>,
-      and press <kbd>Enter</kbd>. Your images and results are not touched.</p>
+      and press <kbd>Enter</kbd>. Type <kbd>yes</kbd> and press <kbd>Enter</kbd> to confirm. This deletes the
+      install folder; your images and results are not touched.</p>
+  </details>
+  <details>
+    <summary>The installer said that <code class="inline">~/.local/bin/fastfib</code> is another program</summary>
+    <p>Another program already uses that name, so FastFIB left it alone. Wherever this page says
+      <code class="inline">~/.local/bin/fastfib</code>, use <code class="inline">bin/fastfib</code> in your install folder
+      instead, for example <code class="inline">~/.local/share/fastfib/bin/fastfib</code>.</p>
   </details>
 </main>
 
 <footer class="site-footer">
   <div class="container">
     FastFIB is developed by the <a href="https://github.com/kirchhausenlab">Kirchhausen Lab</a>.
-    Source code and releases: <a href="https://github.com/kirchhausenlab/fastfib">github.com/kirchhausenlab/fastfib</a>.
     Page layout inspired by <a href="https://nerfies.github.io">Nerfies</a>.
   </div>
 </footer>

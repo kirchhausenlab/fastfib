@@ -26,9 +26,9 @@ Open a terminal, paste this line and press Enter:
 wget -nv -O- https://github.com/kirchhausenlab/fastfib/releases/latest/download/install.sh | bash
 ```
 
-It needs no `sudo`. It installs FastFIB and the trained models into
-`~/.local/share/fastfib` and adds a FastFIB icon to the desktop, the dock and
-the applications menu. The [install page](https://kirchhausenlab.github.io/fastfib/)
+It needs no `sudo`. It asks for an install folder (Enter accepts
+`~/.local/share/fastfib`), installs FastFIB and the trained models there, and
+adds a FastFIB icon to the desktop, the dock and the applications menu. The [install page](https://kirchhausenlab.github.io/fastfib/)
 shows every step with pictures.
 
 Start FastFIB from its icon. A small terminal window opens and FastFIB appears

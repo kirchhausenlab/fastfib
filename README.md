@@ -11,8 +11,7 @@ command line. It is developed by the
 
 - Linux on a 64-bit Intel/AMD computer (Ubuntu 20.04 or newer works)
 - An NVIDIA GPU with NVIDIA driver 525 or newer
-- About 12 GB of free disk space
-- An internet connection to install and update (not to run)
+- At least 12 GB of free disk space
 
 ## Install
 

@@ -6,241 +6,156 @@
 <title>FastFIB</title>
 <meta name="description" content="FastFIB: Self-Supervised Denoising Accelerates Volume FIB–SEM and Enables Finer Spatial Sampling. Paper, code, data, and how to install and run FastFIB.">
 <link rel="icon" href="fastfib.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&display=swap">
+<!-- Layout, typefaces and sizes follow the Nerfies project page (https://nerfies.github.io): Bulma 0.9.1, Google Sans and Noto Sans. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Google+Sans|Noto+Sans">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bulma/0.9.1/css/bulma.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/academicons/1.9.4/css/academicons.min.css">
 <style>
-  :root {
-    --bg: #ffffff;
-    --band: #f5f5f5;
-    --card: #ffffff;
-    --text: #363636;
-    --strong: #1d1d1d;
-    --muted: #6b6b6b;
-    --border: #e4e4e4;
-    --link: #3273dc;
-    --accent: #2f6fb3;
-    --accent-text: #ffffff;
-    --button: #363636;
-    --button-hover: #2b2b2b;
-    --button-text: #ffffff;
-    --code-bg: #10151f;
-    --code-text: #e8edf5;
-    --ok: #237a4b;
-    --warn-bg: #fff4d6;
-    --warn-border: #e9c463;
-    --warn-text: #4a3b0b;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #12161d;
-      --band: #171c24;
-      --card: #1a2029;
-      --text: #dfe3ea;
-      --strong: #f3f5f8;
-      --muted: #a3acbb;
-      --border: #2c3442;
-      --link: #6ea8ec;
-      --accent: #5b9be0;
-      --accent-text: #0d1117;
-      --button: #e6e9ef;
-      --button-hover: #ffffff;
-      --button-text: #12161d;
-      --code-bg: #0b0f15;
-      --ok: #5cc28a;
-      --warn-bg: #30290f;
-      --warn-border: #6b5a1f;
-      --warn-text: #f3e2a6;
-    }
-  }
-  * { box-sizing: border-box; }
+  /* From the Nerfies page (static/css/index.css) */
+  body { font-family: 'Noto Sans', sans-serif; }
+  .publication-title { font-family: 'Google Sans', sans-serif; }
+  .publication-authors { font-family: 'Google Sans', sans-serif; }
+  .publication-authors a { color: hsl(204, 86%, 53%) !important; }
+  .publication-authors a:hover { text-decoration: underline; }
+  .author-block { display: inline-block; }
+  .link-block a, .link-block .button { margin-top: 5px; margin-bottom: 5px; }
+
+  /* FastFIB additions, in Bulma's palette */
   html { scroll-behavior: smooth; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font: 18px/1.65 system-ui, -apple-system, "Segoe UI", Ubuntu, Roboto, sans-serif;
-  }
-  .container { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
-  a { color: var(--link); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  p { margin: 10px 0; }
+  .link-block .soon { font-size: 0.75em; opacity: 0.85; margin-left: 0.35em; }
+  .publication-note { margin-top: 0.5rem; }
+  .section-body p { margin: 0.75em 0; }
+  .section-body ul.needs { list-style: disc; padding-left: 1.5em; }
+  .section-body ul.needs li { margin: 0.25em 0; }
 
-  /* Hero: title, authors, link buttons */
-  .hero { text-align: center; padding: 64px 0 40px; }
-  .publication-title {
-    font-family: "Google Sans", system-ui, sans-serif;
-    font-weight: 500; font-size: 2.6rem; line-height: 1.2;
-    color: var(--strong); margin: 0 auto; max-width: 1040px;
-  }
-  .publication-authors {
-    font-family: "Google Sans", system-ui, sans-serif;
-    font-size: 1.25rem; line-height: 1.5; color: var(--strong);
-    margin: 22px 0 0; padding: 0; list-style: none;
-    display: flex; flex-wrap: wrap; justify-content: center; column-gap: 1.4em;
-  }
-  .publication-affiliations {
-    font-family: "Google Sans", system-ui, sans-serif;
-    font-size: 1.05rem; line-height: 1.5; color: var(--muted);
-    margin: 12px 0 0; padding: 0; list-style: none;
-  }
-  .publication-note { color: var(--muted); font-size: 0.92rem; margin: 8px 0 0; }
-  .publication-links {
-    display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
-    margin: 26px 0 0; padding: 0; list-style: none;
-  }
-  .link-button {
-    display: inline-flex; align-items: center; gap: 8px;
-    background: var(--button); color: var(--button-text);
-    border-radius: 9999px; padding: 9px 20px;
-    font: 500 1rem system-ui, sans-serif;
-    text-decoration: none; white-space: nowrap;
-  }
-  a.link-button:hover { background: var(--button-hover); text-decoration: none; }
-  a.link-button:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
-  .link-button.is-disabled { opacity: 0.45; cursor: default; }
-  .link-button .soon { font-size: 0.8rem; opacity: 0.85; }
-
-  /* Sections */
-  .section { padding: 48px 0; }
-  .section.band { background: var(--band); }
-  .section-title, main h2 {
-    font-family: "Google Sans", system-ui, sans-serif;
-    font-weight: 500; font-size: 2rem; line-height: 1.2;
-    color: var(--strong); text-align: center; margin: 0 0 24px;
-  }
-  .content { max-width: 1040px; margin: 0 auto; }
-  .content.justified p { text-align: justify; }
-
-
-  /* Install and run instructions */
-  main h2 { margin-top: 56px; }
-  main h2:first-child { margin-top: 0; }
-  .card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 28px 32px;
-  }
-  ul.needs { margin: 0; padding-left: 24px; }
-  ul.needs li { margin: 4px 0; }
   ol.steps { list-style: none; counter-reset: step; padding: 0; margin: 0; }
-  ol.steps > li {
-    counter-increment: step;
-    position: relative;
-    padding: 0 0 36px 64px;
-  }
+  ol.steps > li { counter-increment: step; position: relative; padding: 0 0 2.25rem 3.5rem; }
   ol.steps > li:last-child { padding-bottom: 0; }
   ol.steps > li::before {
     content: counter(step);
-    position: absolute; left: 0; top: -4px;
-    width: 44px; height: 44px; border-radius: 50%;
-    background: var(--accent); color: var(--accent-text);
-    font-weight: 700; font-size: 1.2rem; display: grid; place-items: center;
+    position: absolute; left: 0; top: -0.2rem;
+    width: 2.25rem; height: 2.25rem; border-radius: 50%;
+    background: #3273dc; color: #fff;
+    font-weight: 700; display: grid; place-items: center;
   }
-  .step-title { font-weight: 700; font-size: 1.2rem; color: var(--strong); }
+  .step-title { font-family: 'Google Sans', sans-serif; font-size: 1.25rem; color: #363636; }
+  ol.steps p { margin: 0.5em 0; }
+  .notification { margin: 1em 0 0.5em; padding: 1rem 1.25rem; }
+  .notification a { text-decoration: underline; }
+
   kbd {
-    font: 600 0.9em ui-monospace, "Ubuntu Mono", monospace;
-    background: var(--band); border: 1px solid var(--border);
-    border-bottom-width: 2px; border-radius: 5px; padding: 1px 7px;
-    white-space: nowrap;
+    font-family: monospace; font-size: 0.875em; font-weight: 600; color: #363636;
+    background: whitesmoke; border: 1px solid #dbdbdb; border-bottom-width: 2px;
+    border-radius: 4px; padding: 0.05em 0.45em; white-space: nowrap;
   }
-  .command { display: flex; align-items: stretch; gap: 12px; margin: 14px 0 6px; }
+  code.inline { color: #363636; overflow-wrap: anywhere; }
+  .command { display: flex; align-items: stretch; gap: 0.75rem; margin: 0.75em 0 0.25em; }
   .command code {
-    flex: 1; min-width: 0; cursor: text;
-    background: var(--code-bg); color: var(--code-text);
-    font: 1rem/1.5 ui-monospace, "Ubuntu Mono", monospace;
-    border-radius: 8px; padding: 14px 16px;
+    flex: 1; min-width: 0; cursor: text; display: block;
+    background: whitesmoke; color: #4a4a4a; font-size: 0.875em;
+    border-radius: 4px; padding: 1em 1.25em;
     white-space: nowrap; overflow-x: auto;
   }
-  button.copy {
-    flex: none; min-width: 130px;
-    border: 0; border-radius: 8px; cursor: pointer;
-    background: var(--accent); color: var(--accent-text);
-    font: 700 1.1rem system-ui, sans-serif; padding: 0 22px;
-  }
-  button.copy:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
-  button.copy.done { background: var(--ok); }
-  .warning {
-    background: var(--warn-bg); color: var(--warn-text);
-    border: 1px solid var(--warn-border); border-left-width: 6px;
-    border-radius: 8px; padding: 12px 16px; margin: 14px 0 4px;
-  }
-  .warning strong { color: inherit; }
-  .warning a { color: inherit; text-decoration: underline; }
-  .figure { margin: 18px 0 8px; }
-  .figure svg { display: block; width: 100%; height: auto; border-radius: 10px; }
-  .figure svg.desktop { max-width: 1000px; }
-  .figure.terminal svg { max-width: 640px; }
-  .caption { color: var(--muted); font-size: 0.92rem; margin-top: 8px; }
-  code.inline {
-    font: 0.88em ui-monospace, "Ubuntu Mono", monospace;
-    background: var(--band); border: 1px solid var(--border);
-    border-radius: 4px; padding: 1px 6px; overflow-wrap: anywhere;
-  }
-  details { border-top: 1px solid var(--border); padding: 14px 0; }
-  details:last-of-type { border-bottom: 1px solid var(--border); }
-  summary { cursor: pointer; font-weight: 600; font-size: 1.05rem; color: var(--strong); }
-  main > p { text-align: center; }
+  .command .button.copy { height: auto; min-width: 7rem; font-weight: 600; }
+  .command .button.copy.done { background: #48c774; }
 
-  footer.site-footer {
-    background: var(--band); color: var(--muted); font-size: 0.92rem;
-    text-align: center; padding: 32px 0 40px; margin-top: 64px;
-  }
-  @media (max-width: 760px) {
-    .container { padding: 0 16px; }
-    .hero { padding: 40px 0 28px; }
-    .publication-title { font-size: 1.8rem; }
-    .publication-authors { font-size: 1.1rem; }
-    .publication-affiliations { font-size: 0.95rem; }
-    .section-title, main h2 { font-size: 1.6rem; }
-    .card { padding: 20px 18px; }
+  .figure { margin: 1em 0 0.5em; }
+  .figure svg { display: block; width: 100%; height: auto; border-radius: 10px; }
+  .figure.terminal svg { max-width: 640px; }
+  .caption { color: #7a7a7a; font-size: 0.875rem; margin-top: 0.5rem; }
+
+  details { border-top: 1px solid #dbdbdb; padding: 0.85rem 0; }
+  details:last-of-type { border-bottom: 1px solid #dbdbdb; }
+  summary { cursor: pointer; font-weight: 600; color: #363636; }
+  details p { margin: 0.5em 0 0 1.1em; }
+
+  @media screen and (max-width: 768px) {
+    .publication-title.title.is-1 { font-size: 2.25rem; }
     .command { flex-direction: column; }
-    button.copy { padding: 12px; }
-    ol.steps > li { padding-left: 54px; }
-    .content.justified p { text-align: left; }
+    .command .button.copy { padding: 0.75em; }
+    ol.steps > li { padding-left: 3rem; }
+    .has-text-justified { text-align: left !important; }
   }
 </style>
 </head>
 <body>
-<header class="hero">
-  <div class="container">
-    <h1 class="publication-title">FastFIB: Self-Supervised Denoising Accelerates Volume FIB–SEM and Enables Finer Spatial Sampling</h1>
-    <ul class="publication-authors">
-      <li>Jose Inacio Costa-Filho<sup>1,#</sup></li>
-      <li>Elliott Somerville<sup>1,#</sup></li>
-      <li>Tom Kirchhausen<sup>1,2,3,*</sup></li>
-    </ul>
-    <ul class="publication-affiliations">
-      <li><sup>1</sup>Program in Cellular and Molecular Medicine, Boston Children’s Hospital</li>
-      <li><sup>2</sup>Department of Cell Biology, Harvard Medical School</li>
-      <li><sup>3</sup>Department of Pediatrics, Harvard Medical School</li>
-    </ul>
-    <p class="publication-note"><sup>#</sup>Equal contribution, alphabetical order. <sup>*</sup>Corresponding author.</p>
-    <ul class="publication-links">
-      <!-- Paper and bioRxiv: replace each <span> with an <a class="link-button" href="..."> once public. -->
-      <li><span class="link-button is-disabled" aria-disabled="true" title="The paper is not public yet">
-        <i class="fa-solid fa-file-pdf" aria-hidden="true"></i>Paper <span class="soon">(coming soon)</span></span></li>
-      <li><span class="link-button is-disabled" aria-disabled="true" title="The preprint is not public yet">
-        <i class="ai ai-biorxiv" aria-hidden="true"></i>bioRxiv</span></li>
-      <li><a class="link-button" href="https://zenodo.org/uploads/24668234">
-        <i class="fa-solid fa-video" aria-hidden="true"></i>Videos</a></li>
-      <li><a class="link-button" href="https://github.com/kirchhausenlab/fastfib">
-        <i class="fa-brands fa-github" aria-hidden="true"></i>Code</a></li>
-      <li><a class="link-button" href="https://kirchhausenlab.github.io/tklab_data_explorer/projects/fastfib/">
-        <i class="fa-solid fa-database" aria-hidden="true"></i>Data</a></li>
-      <li><a class="link-button" href="#install">
-        <i class="fa-solid fa-download" aria-hidden="true"></i>Install</a></li>
-    </ul>
-  </div>
-</header>
 
-<section class="section band" id="abstract">
-  <div class="container">
-    <h2 class="section-title">Abstract</h2>
-    <div class="content justified">
+<section class="hero">
+  <div class="hero-body">
+    <div class="container is-max-desktop">
+      <div class="columns is-centered">
+        <div class="column has-text-centered">
+          <h1 class="title is-1 publication-title">FastFIB: Self-Supervised Denoising Accelerates Volume FIB–SEM and Enables Finer Spatial Sampling</h1>
+          <div class="is-size-5 publication-authors">
+            <span class="author-block">Jose Inacio Costa-Filho<sup>1,#</sup>,</span>
+            <span class="author-block">Elliott Somerville<sup>1,#</sup>,</span>
+            <span class="author-block">Tom Kirchhausen<sup>1,2,3,*</sup></span>
+          </div>
+
+          <div class="is-size-5 publication-authors">
+            <span class="author-block"><sup>1</sup>Program in Cellular and Molecular Medicine, Boston Children’s Hospital,</span>
+            <span class="author-block"><sup>2</sup>Department of Cell Biology, Harvard Medical School,</span>
+            <span class="author-block"><sup>3</sup>Department of Pediatrics, Harvard Medical School</span>
+          </div>
+          <div class="is-size-6 publication-authors publication-note">
+            <span class="author-block"><sup>#</sup>Equal contribution, alphabetical order.</span>
+            <span class="author-block"><sup>*</sup>Corresponding author.</span>
+          </div>
+
+          <div class="column has-text-centered">
+            <div class="publication-links">
+              <!-- Paper and bioRxiv: replace each <span ... disabled> with <a href="..." class="external-link button is-normal is-rounded is-dark"> once public. -->
+              <span class="link-block">
+                <span class="button is-normal is-rounded is-dark" disabled title="The paper is not public yet">
+                  <span class="icon"><i class="fas fa-file-pdf"></i></span>
+                  <span>Paper</span><span class="soon">(coming soon)</span>
+                </span>
+              </span>
+              <span class="link-block">
+                <span class="button is-normal is-rounded is-dark" disabled title="The preprint is not public yet">
+                  <span class="icon"><i class="ai ai-biorxiv"></i></span>
+                  <span>bioRxiv</span>
+                </span>
+              </span>
+              <span class="link-block">
+                <a href="https://zenodo.org/uploads/24668234" class="external-link button is-normal is-rounded is-dark">
+                  <span class="icon"><i class="fas fa-video"></i></span>
+                  <span>Videos</span>
+                </a>
+              </span>
+              <span class="link-block">
+                <a href="https://github.com/kirchhausenlab/fastfib" class="external-link button is-normal is-rounded is-dark">
+                  <span class="icon"><i class="fab fa-github"></i></span>
+                  <span>Code</span>
+                </a>
+              </span>
+              <span class="link-block">
+                <a href="https://kirchhausenlab.github.io/tklab_data_explorer/projects/fastfib/" class="external-link button is-normal is-rounded is-dark">
+                  <span class="icon"><i class="fas fa-database"></i></span>
+                  <span>Data</span>
+                </a>
+              </span>
+              <span class="link-block">
+                <a href="#install" class="button is-normal is-rounded is-dark">
+                  <span class="icon"><i class="fas fa-download"></i></span>
+                  <span>Install</span>
+                </a>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="abstract">
+  <div class="container is-max-desktop">
+    <div class="columns is-centered has-text-centered">
+      <div class="column is-four-fifths">
+        <h2 class="title is-3">Abstract</h2>
+        <div class="content has-text-justified">
       <p>High-pressure freezing/freeze substitution combined with focused ion beam–scanning electron microscopy
         (FIB–SEM) provides three-dimensional views of cellular ultrastructure at nanometer resolution, but slow
         acquisition limits routine imaging at fine voxel sampling. We developed FastFIB, a self-supervised
@@ -258,23 +173,30 @@
         individual stacks. Morphologically distinctive ectosomes occurred extracellularly and within endosomes.
         Ectosome budding profiles were observed at the plasma membrane but not at endosomal membranes,
         consistent with their origin at the cell surface and subsequent internalization.</p>
+        </div>
+      </div>
     </div>
   </div>
 </section>
 
-<main class="section container" id="install-and-run">
-  <h2>To install and run FastFIB, you will need</h2>
-  <div class="card">
-    <ul class="needs">
+<section class="section" id="requirements">
+  <div class="container is-max-desktop">
+    <h2 class="title is-3 has-text-centered">To install and run FastFIB, you will need</h2>
+    <div class="section-body">
+      <ul class="needs">
       <li>A <strong>Linux</strong> computer (Ubuntu 20.04 or newer)</li>
       <li>An <strong>NVIDIA graphics card</strong> in that computer, with NVIDIA driver 525 or newer</li>
       <li>At least <strong>12 GB</strong> of free disk space</li>
-    </ul>
+      </ul>
+    </div>
   </div>
+</section>
 
-  <h2 id="install">How to install FastFIB</h2>
-  <div class="card">
-    <ol class="steps">
+<section class="section" id="install">
+  <div class="container is-max-desktop">
+    <h2 class="title is-3 has-text-centered">How to install FastFIB</h2>
+    <div class="section-body">
+      <ol class="steps">
       <li>
         <div class="step-title">Open a terminal</div>
         <p>Press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> on your keyboard,
@@ -307,14 +229,14 @@
           <kbd>Ctrl</kbd> + <kbd>C</kbd>.</p>
         <div class="command">
           <code id="install-command">wget -nv -O- https://github.com/kirchhausenlab/fastfib/releases/latest/download/install.sh | bash</code>
-          <button class="copy" id="copy-button" type="button">Copy</button>
+          <button class="button is-link copy" id="copy-button" type="button">Copy</button>
         </div>
       </li>
       <li>
         <div class="step-title">Paste it into the terminal and press Enter</div>
         <p>Click inside the terminal. Paste with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd>,
           or right-click and choose <em>Paste</em>. Then press <kbd>Enter</kbd>.</p>
-        <div class="warning">In a terminal, plain <kbd>Ctrl</kbd> + <kbd>V</kbd> does not paste. Use
+        <div class="notification is-warning is-light">In a terminal, plain <kbd>Ctrl</kbd> + <kbd>V</kbd> does not paste. Use
           <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd>.</div>
       </li>
       <li>
@@ -327,17 +249,21 @@
         <div class="step-title">Wait until it says “FastFIB … is installed”</div>
         <p>This takes from 2 minutes up to about 15 minutes, depending on the computer and the network.
           When you see that message, you can close the terminal.</p>
-        <div class="warning"><strong>Lots of text appearing in the terminal is normal</strong> and does not mean
+        <div class="notification is-warning is-light"><strong>Lots of text appearing in the terminal is normal</strong> and does not mean
           something went wrong. If something does go wrong, the message says so clearly: it contains the word
           <strong>error</strong>, or it ends with <strong>*** FastFIB could not be installed ***</strong>
           followed by what to do.</div>
       </li>
-    </ol>
+      </ol>
+    </div>
   </div>
+</section>
 
-  <h2 id="run">How to run FastFIB</h2>
-  <div class="card">
-    <div class="warning" style="margin-top: 0">Make sure you have installed FastFIB first.
+<section class="section" id="run">
+  <div class="container is-max-desktop">
+    <h2 class="title is-3 has-text-centered">How to run FastFIB</h2>
+    <div class="section-body">
+    <div class="notification is-warning is-light">Make sure you have installed FastFIB first.
       If you have not, follow <a href="#install">How to install FastFIB</a> above.</div>
 
     <p>Installing adds a FastFIB icon <img src="fastfib.svg" alt="" width="24" height="24" style="vertical-align: -5px">
@@ -444,12 +370,23 @@
     </div>
     <p>A small terminal window opens, and FastFIB appears in your web browser.
       <strong>Keep that small window open</strong> while you work: closing it stops FastFIB and any running jobs.</p>
+    </div>
   </div>
+</section>
 
-  <h2>Updates</h2>
-  <p>When a new version is available, FastFIB asks when it starts. Press <kbd>Enter</kbd> to update.</p>
+<section class="section" id="updates">
+  <div class="container is-max-desktop">
+    <h2 class="title is-3 has-text-centered">Updates</h2>
+    <div class="section-body">
+      <p>When a new version is available, FastFIB asks when it starts. Press <kbd>Enter</kbd> to update.</p>
+    </div>
+  </div>
+</section>
 
-  <h2 id="troubleshooting">Troubleshooting</h2>
+<section class="section" id="troubleshooting">
+  <div class="container is-max-desktop">
+    <h2 class="title is-3 has-text-centered">Troubleshooting</h2>
+    <div class="section-body">
   <details>
     <summary>It does not work on my Mac, Windows computer, tablet or phone</summary>
     <p>FastFIB only runs on Linux computers with an NVIDIA graphics card. It cannot be installed on a Mac,
@@ -489,14 +426,23 @@
       <code class="inline">~/.local/bin/fastfib</code>, use <code class="inline">bin/fastfib</code> in your install folder
       instead, for example <code class="inline">~/.local/share/fastfib/bin/fastfib</code>.</p>
   </details>
-</main>
+    </div>
+  </div>
+</section>
 
-<footer class="site-footer">
+<footer class="footer">
   <div class="container">
-    FastFIB is developed by the <a href="https://github.com/kirchhausenlab">Kirchhausen Lab</a>.
-    Page layout inspired by <a href="https://nerfies.github.io">Nerfies</a>.
+    <div class="columns is-centered">
+      <div class="column is-8">
+        <div class="content has-text-centered">
+          <p>FastFIB is developed by the <a href="https://github.com/kirchhausenlab">Kirchhausen Lab</a>.
+            Website template adapted from <a href="https://nerfies.github.io">Nerfies</a>.</p>
+        </div>
+      </div>
+    </div>
   </div>
 </footer>
+
 <script>
   const button = document.getElementById("copy-button");
   const command = document.getElementById("install-command");

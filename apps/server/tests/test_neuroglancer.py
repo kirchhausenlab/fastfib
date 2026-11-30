@@ -56,7 +56,9 @@ from fastfib_server.neuroglancer.manifest import (
 )
 from fastfib_server.neuroglancer.serve import resolve_served_file, serve_dataset_file
 from fastfib_server.neuroglancer.shards import ShardWriter
+from fastfib_server.neuroglancer.viewer import build_viewer_state
 from fastfib_server.neuroglancer.validation import (
+    BoxInput,
     ConversionInput,
     LayerInput,
     VoxelSizeNm,
@@ -73,10 +75,16 @@ def _write_stack(path: Path, arrays: list[np.ndarray]) -> None:
 
 
 def _request(
-    root: Path, *, layers: list[LayerInput], slug: str = "dataset", include_tiffs: bool = False
+    root: Path,
+    *,
+    layers: list[LayerInput],
+    slug: str = "dataset",
+    include_tiffs: bool = False,
+    boxes: tuple[BoxInput, ...] = (),
 ) -> ConversionInput:
     return ConversionInput(
         include_tiffs=include_tiffs,
+        boxes=boxes,
         dataset_name="Dataset",
         output_slug=slug,
         voxel_size_nm_xyz=VoxelSizeNm(x=5, y=5, z=1),
@@ -334,6 +342,87 @@ class NeuroglancerValidationTests(unittest.TestCase):
         self.assertEqual(moved.layers[1].offset_zyx, (0, 4, 4))
         self.assertFalse(outside.valid)
         self.assertIn("outside the dataset's extent", outside.reasons[0])
+
+    def test_boxes_and_colors_are_checked_before_sources_are_opened(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw = root / "raw"
+            _write_stack(raw, [np.zeros((8, 8), dtype=np.uint8)])
+            box = BoxInput(name="crop", offset_xyz=(0, 0, 0), size_xyz=(2, 2, 1))
+            cases = {
+                "Box 'raw': the name is already used by a layer or another box": ([replace(box, name="raw")], None),
+                "Box 'crop': the name is already used": ([box, box], None),
+                "Box #1 has an unsafe name": ([replace(box, name="a/b")], None),
+                "Box #1 cannot be named 'metadata'": ([replace(box, name="metadata")], None),
+                "Box 'crop': offset values must not be negative": ([replace(box, offset_xyz=(0, -1, 0))], None),
+                "Box 'crop': size values must be at least 1 voxel": ([replace(box, size_xyz=(2, 0, 1))], None),
+                "Box 'crop': the offset and size must be three whole numbers": (
+                    [replace(box, size_xyz=(2, 1.5, 1))],
+                    None,
+                ),
+                "Layer 'labels': the color must be written #RRGGBB": ([], ("segmentation", "#12345")),
+                "Layer 'labels': a color applies only to segmentation layers": ([], ("image", "#ffffff")),
+            }
+            results = {}
+            with patch("fastfib_server.neuroglancer.validation.read_tiff_metadata") as read_metadata:
+                for expected, (boxes, labels) in cases.items():
+                    kind, color = labels or ("segmentation", None)
+                    results[expected] = validate_conversion_input(
+                        _request(
+                            root,
+                            layers=[
+                                LayerInput(name="raw", kind="image", source_dir=str(raw)),
+                                LayerInput(name="labels", kind=kind, source_dir=str(raw), color=color),
+                            ],
+                            boxes=tuple(boxes),
+                        ),
+                        library_root=root / "ng",
+                        allowed_roots=[root],
+                    )
+            read_metadata.assert_not_called()
+
+        for expected, result in results.items():
+            self.assertFalse(result.valid, expected)
+            self.assertIn(expected, result.reasons[0])
+
+    def test_a_box_must_fit_inside_the_first_layer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw, labels = root / "raw", root / "labels"
+            _write_stack(raw, [np.zeros((8, 10), dtype=np.uint8)] * 4)
+            _write_stack(labels, [np.zeros((3, 4), dtype=np.uint8)] * 2)
+
+            def request(offset_xyz):
+                return _request(
+                    root,
+                    layers=[
+                        LayerInput(name="raw", kind="image", source_dir=str(raw)),
+                        LayerInput(name="labels", kind="segmentation", source_dir=str(labels), color=" #F28C28 "),
+                    ],
+                    boxes=(BoxInput(name="crop", offset_xyz=offset_xyz, size_xyz=(4, 3, 2)),),
+                )
+
+            # Touching the far corner fits: x 6+4 = 10, y 5+3 = 8, z 2+2 = 4.
+            fits = validate_conversion_input(request((6, 5, 2)), library_root=root / "ng", allowed_roots=[root])
+            too_far = validate_conversion_input(request((7, 5, 2)), library_root=root / "ng", allowed_roots=[root])
+            with patch("fastfib_server.neuroglancer.validation.read_tiff_metadata") as read_metadata:
+                rebound_outside = rebind_cached_validation(
+                    request((6, 6, 2)), fits, library_root=root / "ng", allowed_roots=[root]
+                )
+            read_metadata.assert_not_called()
+
+        self.assertTrue(fits.valid, fits.reasons)
+        self.assertEqual(
+            [(box.name, box.offset_zyx, box.shape_zyx) for box in fits.boxes], [("crop", (2, 5, 6), (2, 3, 4))]
+        )
+        payload = validation_to_json(fits)
+        self.assertEqual(payload["boxes"], [{"name": "crop", "xyzOffset": [6, 5, 2], "xyzShape": [4, 3, 2]}])
+        # Colors are stored lowercase, and only on the layer that has one.
+        self.assertEqual([layer["color"] for layer in payload["layers"]], [None, "#f28c28"])
+        self.assertFalse(too_far.valid)
+        self.assertIn("Box 'crop': XYZ size [4, 3, 2] at offset [7, 5, 2] ends at [11, 8, 4]", too_far.reasons[0])
+        self.assertFalse(rebound_outside.valid)
+        self.assertIn("Box 'crop'", rebound_outside.reasons[0])
 
     def test_validation_fails_fast_on_first_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1431,6 +1520,124 @@ class NeuroglancerConversionTests(unittest.TestCase):
         self.assertIn("names no --layer: seg", str(unknown.exception))
         self.assertIn("name:x,y,z", str(malformed.exception))
 
+    def test_boxes_and_colors_are_written_to_the_manifest_only_when_given(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw, labels = root / "raw", root / "labels"
+            _write_stack(raw, [np.zeros((40, 50), dtype=np.uint8)] * 3)
+            _write_stack(labels, [np.ones((10, 10), dtype=np.uint8)] * 2)
+            layers = [
+                LayerInput(name="raw", kind="image", source_dir=str(raw)),
+                LayerInput(name="labels", kind="segmentation", source_dir=str(labels), offset_xyz=(5, 6, 1)),
+            ]
+
+            marked = convert_dataset(
+                _request(
+                    root,
+                    layers=[layers[0], replace(layers[1], color="#00AAFF")],
+                    slug="marked",
+                    boxes=(BoxInput(name="crop", offset_xyz=(5, 6, 1), size_xyz=(10, 10, 2)),),
+                ),
+                library_root=root / "ng",
+                allowed_roots=[root],
+            )
+            plain = convert_dataset(
+                _request(root, layers=layers, slug="plain"), library_root=root / "ng", allowed_roots=[root]
+            )
+            stored = read_manifest(manifest_path(root / "ng" / "marked"))
+            box_files = list((root / "ng" / "marked").rglob("*crop*"))
+
+        self.assertEqual(
+            stored["boxes"],
+            [
+                {
+                    "id": "crop",
+                    "name": "crop",
+                    "offset_xyz": {"x": 5, "y": 6, "z": 1},
+                    "shape_xyz": {"x": 10, "y": 10, "z": 2},
+                }
+            ],
+        )
+        self.assertEqual(marked["boxes"], stored["boxes"])
+        self.assertEqual(
+            [layer["rendering"] for layer in stored["layers"]],
+            [
+                {"default_visible": True, "volume_render": False},
+                {"default_visible": True, "volume_render": True, "hide_zero": True, "color": "#00aaff"},
+            ],
+        )
+        # A box has no data, no cover and no TIFFs.
+        self.assertEqual(box_files, [])
+        self.assertEqual([cover["layer_id"] for cover in stored["cover_images"]], ["raw", "labels"])
+        self.assertNotIn("boxes", plain)
+        self.assertNotIn("color", plain["layers"][1]["rendering"])
+
+    def test_command_line_adds_boxes_and_layer_colors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw, labels = root / "raw", root / "labels"
+            _write_stack(raw, [np.zeros((40, 40), dtype=np.uint8)] * 3)
+            _write_stack(labels, [np.ones((40, 40), dtype=np.uint8)] * 3)
+            base = [
+                "--dataset-name",
+                "Marked",
+                "--output-slug",
+                "marked",
+                "--voxel-size",
+                "1,1,1",
+                "--library-root",
+                str(root / "ng"),
+                "--layer",
+                f"raw:image:{raw}",
+                "--layer",
+                f"labels:segmentation:{labels}",
+            ]
+
+            with patch("builtins.print"):
+                convert_module.main(
+                    [
+                        *base,
+                        "--box",
+                        "crop:30,25,1:10,15,2",
+                        "--box",
+                        "inset:0,0,0:5,5,1",
+                        "--layer-color",
+                        "labels:#FF8800",
+                    ]
+                )
+            loaded = read_manifest(manifest_path(root / "ng" / "marked"))
+            errors = {}
+            for expected, extra in {
+                "name:x,y,z:w,h,d": ["--box", "crop:1,1,1:2,2"],
+                "--box given twice for 'crop'": ["--box", "crop:0,0,0:1,1,1", "--box", "crop:1,1,1:1,1,1"],
+                "--layer-color names no --layer: seg": ["--layer-color", "seg:#ff8800"],
+                "--layer-color given twice for layer 'labels'": [
+                    "--layer-color",
+                    "labels:#ff8800",
+                    "--layer-color",
+                    "labels:#008800",
+                ],
+                "name:#RRGGBB": ["--layer-color", "labels"],
+            }.items():
+                with self.assertRaises(SystemExit) as raised, patch("builtins.print"):
+                    convert_module.main([*base, "--overwrite", *extra])
+                errors[expected] = str(raised.exception)
+            # A color the validation refuses stops the conversion with its reason.
+            with self.assertRaises(ValueError) as refused, patch("builtins.print"):
+                convert_module.main([*base, "--overwrite", "--layer-color", "raw:#ff8800"])
+
+        self.assertEqual(
+            [(box["id"], box["offset_xyz"], box["shape_xyz"]) for box in loaded["boxes"]],
+            [
+                ("crop", {"x": 30, "y": 25, "z": 1}, {"x": 10, "y": 15, "z": 2}),
+                ("inset", {"x": 0, "y": 0, "z": 0}, {"x": 5, "y": 5, "z": 1}),
+            ],
+        )
+        self.assertEqual(loaded["layers"][1]["rendering"]["color"], "#ff8800")
+        for expected, message in errors.items():
+            self.assertIn(expected, message)
+        self.assertIn("a color applies only to segmentation layers", str(refused.exception))
+
     def test_tiffs_are_copied_per_layer_when_asked(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -1638,6 +1845,72 @@ class NeuroglancerOpenTests(unittest.TestCase):
                 body = open_endpoint(OpenDatasetRequest(dataset_id="ds", layer_ids=[]), _fake_request("POST"))
 
         self.assertEqual(body["state"]["layers"], [])
+
+    def test_viewer_state_colors_segmentations_and_draws_boxes(self) -> None:
+        layer = {
+            "id": "labels",
+            "name": "labels",
+            "kind": "segmentation",
+            "relative_path": "labels",
+            "dtype": "uint8",
+            "shape_xyz": {"x": 4, "y": 4, "z": 2},
+            "multiscale_levels": 1,
+            "rendering": {"default_visible": True, "volume_render": True, "hide_zero": True, "color": "#ff8000"},
+        }
+        manifest = {
+            "slug": "ds",
+            "voxel_size_nm_xyz": {"x": 5, "y": 5, "z": 1},
+            "shape_xyz": {"x": 8, "y": 8, "z": 2},
+            "layers": [layer, {**layer, "id": "plain", "name": "plain", "rendering": {}}],
+            "boxes": [
+                {
+                    "id": "crop",
+                    "name": "crop",
+                    "offset_xyz": {"x": 1, "y": 2, "z": 0},
+                    "shape_xyz": {"x": 3, "y": 4, "z": 2},
+                },
+                {
+                    "id": "other",
+                    "name": "other",
+                    "offset_xyz": {"x": 0, "y": 0, "z": 0},
+                    "shape_xyz": {"x": 1, "y": 1, "z": 1},
+                },
+            ],
+        }
+
+        state = build_viewer_state(
+            manifest,
+            base_url="https://gui.example.test",
+            layer_ids=["labels", "plain", "crop"],
+            include_segmentation_volume=True,
+        )
+
+        by_name = {item["name"]: item for item in state["layers"]}
+        self.assertEqual(list(by_name), ["labels", "labels_3d", "plain", "plain_3d", "crop"])
+        self.assertEqual(by_name["labels"]["segmentDefaultColor"], "#ff8000")
+        self.assertIn("vec4(1, 0.502, 0, opacity)", by_name["labels_3d"]["shader"])
+        # Without a color, Neuroglancer colors each label itself and the 3D helper stays green.
+        self.assertNotIn("segmentDefaultColor", by_name["plain"])
+        self.assertIn("vec4(0, 0.85, 0.45, opacity)", by_name["plain_3d"]["shader"])
+        # A box is an annotation layer in voxel coordinates, like the state's dimensions; unselected boxes are left out.
+        self.assertEqual(
+            by_name["crop"],
+            {
+                "type": "annotation",
+                "name": "crop",
+                "source": {"url": "local://annotations", "transform": {"outputDimensions": state["dimensions"]}},
+                "annotations": [
+                    {
+                        "type": "axis_aligned_bounding_box",
+                        "id": "crop",
+                        "pointA": [1.0, 2.0, 0.0],
+                        "pointB": [4.0, 6.0, 2.0],
+                        "description": "crop",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(state["dimensions"], {"x": [5.0, "nm"], "y": [5.0, "nm"], "z": [1.0, "nm"]})
 
     def test_open_uses_requested_library_root_for_session_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1866,6 +2139,50 @@ class NeuroglancerJobTests(unittest.TestCase):
                 output_slug="dataset",
                 voxel_size_nm_xyz={"x": 1, "y": 1, "z": 1},
                 layers=[{"name": "raw", "kind": "image", "source_dir": "/data", "offset_xyz": {"x": -1}}],
+            )
+
+    def test_boxes_and_colors_pass_from_the_request_to_validation_and_the_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw = root / "raw"
+            library_root = root / "ng"
+            _write_stack(raw, [np.zeros((8, 8), dtype=np.uint8)] * 2)
+            payload = ConversionRequestModel(
+                dataset_name="Dataset",
+                output_slug="dataset",
+                voxel_size_nm_xyz={"x": 1, "y": 1, "z": 1},
+                layers=[
+                    {"name": "raw", "kind": "image", "source_dir": str(raw)},
+                    {"name": "labels", "kind": "segmentation", "source_dir": str(raw), "color": "#12AB34"},
+                ],
+                boxes=[{"name": "crop", "offset_xyz": {"x": 1, "y": 2, "z": 0}, "size_xyz": {"x": 3, "y": 4, "z": 2}}],
+                library_root=str(library_root),
+            )
+            with patch("fastfib_server.neuroglancer.api._allowed_roots", return_value=[root]):
+                body = validate_endpoint(payload, x_fastfib_clientid="client-1234")
+                with patch("fastfib_server.neuroglancer.api.jobs_api.launch_or_queue_job") as launch:
+                    start_conversion_endpoint(
+                        payload.model_copy(update={"validation_id": body["validationId"]}),
+                        x_fastfib_clientid="client-1234",
+                        queue=True,
+                    )
+
+        self.assertTrue(body["valid"], body["reasons"])
+        self.assertEqual(body["boxes"], [{"name": "crop", "xyzOffset": [1, 2, 0], "xyzShape": [3, 4, 2]}])
+        self.assertEqual([layer["color"] for layer in body["layers"]], [None, "#12ab34"])
+        job = launch.call_args.args[0]
+        self.assertEqual(job.boxes, [{"name": "crop", "offset_xyz": [1, 2, 0], "size_xyz": [3, 4, 2]}])
+        self.assertEqual([layer["color"] for layer in job.layers], [None, "#12ab34"])
+        self.assertEqual(job.details()["boxes"], job.boxes)
+        # A request without boxes has none; a box needs a size of at least one voxel.
+        self.assertEqual(api_module._conversion_input(payload.model_copy(update={"boxes": []})).boxes, ())
+        with self.assertRaises(ValueError):
+            ConversionRequestModel(
+                dataset_name="Dataset",
+                output_slug="dataset",
+                voxel_size_nm_xyz={"x": 1, "y": 1, "z": 1},
+                layers=[{"name": "raw", "kind": "image", "source_dir": "/data"}],
+                boxes=[{"name": "crop", "size_xyz": {"x": 0, "y": 1, "z": 1}}],
             )
 
 

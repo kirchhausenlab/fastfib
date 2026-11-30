@@ -404,6 +404,8 @@ class NeuroglancerConvertJobState(JobBase):
     phase: str | None = None
     # The export also holds a copy of each layer's source TIFFs (<name>_tiff/).
     include_tiffs: bool = False
+    # Labelled boxes with no data: name, offset_xyz and size_xyz in voxels.
+    boxes: list[dict[str, Any]] = field(default_factory=list)
 
     def details(self) -> dict[str, Any]:
         return {
@@ -415,6 +417,7 @@ class NeuroglancerConvertJobState(JobBase):
             "outputDir": self.output_dir,
             "includeTiffs": self.include_tiffs,
             "layers": self.layers,
+            "boxes": self.boxes,
         }
 
 

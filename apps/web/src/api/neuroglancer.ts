@@ -25,6 +25,15 @@ export type NeuroglancerLayerInput = {
   sourceDir: string;
   /** The first layer sits at 0 and sets the dataset's extent; every other layer must fit inside it. */
   offsetXyz: VoxelOffset;
+  /** Segmentation layers only: the color of every label in the viewer, "#RRGGBB"; empty for none. */
+  color?: string;
+};
+
+/** A labelled box with no data, such as where a crop was cut; offset and size in voxels. */
+export type NeuroglancerBoxInput = {
+  name: string;
+  offsetXyz: VoxelOffset;
+  sizeXyz: { x: number; y: number; z: number };
 };
 
 export type NeuroglancerConversionPayload = {
@@ -32,6 +41,7 @@ export type NeuroglancerConversionPayload = {
   outputSlug: string;
   voxelSizeNmXyz: VoxelSizeNm;
   layers: NeuroglancerLayerInput[];
+  boxes?: NeuroglancerBoxInput[];
   libraryRoot?: string;
   overwrite: boolean;
   chunkShapeZyx?: [number, number, number];
@@ -55,6 +65,14 @@ type NeuroglancerValidationLayer = {
   dtype: string;
   xyzShape: [number, number, number];
   xyzOffset: [number, number, number];
+  /** Lowercase "#rrggbb", or null when the layer has none. */
+  color: string | null;
+};
+
+type NeuroglancerValidationBox = {
+  name: string;
+  xyzOffset: [number, number, number];
+  xyzShape: [number, number, number];
 };
 
 export type NeuroglancerConflict = { outputDir: string; slug: string };
@@ -66,6 +84,7 @@ export type NeuroglancerValidationResponse = {
   outputDir: string;
   xyzShape: [number, number, number] | null;
   layers: NeuroglancerValidationLayer[];
+  boxes: NeuroglancerValidationBox[];
   libraryRoot: string;
   settings: Record<string, unknown>;
   validationId: string | null;
@@ -81,7 +100,16 @@ type NeuroglancerManifestLayer = {
   /** Absent in datasets converted before layers could be placed; read it as 0, 0, 0. */
   offset_xyz?: VoxelOffset;
   multiscale_levels: number;
-  rendering?: Record<string, unknown>;
+  /** Segmentation layers may have `color`, "#rrggbb", the color of every label in the viewer. */
+  rendering?: { color?: string } & Record<string, unknown>;
+};
+
+/** A labelled box with no data, in voxels of the dataset grid. */
+type NeuroglancerManifestBox = {
+  id: string;
+  name: string;
+  offset_xyz: VoxelOffset;
+  shape_xyz: { x: number; y: number; z: number };
 };
 
 export type NeuroglancerManifest = {
@@ -97,6 +125,8 @@ export type NeuroglancerManifest = {
   voxel_size_nm_xyz: VoxelSizeNm;
   shape_xyz: { x: number; y: number; z: number };
   layers: NeuroglancerManifestLayer[];
+  /** Absent when the dataset has no boxes. */
+  boxes?: NeuroglancerManifestBox[];
   conversion: Record<string, unknown>;
   cover_images: Array<{ layer_id: string; relative_path: string }>;
   hashtags: string[];
@@ -145,6 +175,12 @@ function toServerPayload(payload: NeuroglancerConversionPayload) {
       kind: layer.kind,
       source_dir: layer.sourceDir,
       offset_xyz: layer.offsetXyz,
+      color: layer.kind === "segmentation" && layer.color?.trim() ? layer.color.trim() : null,
+    })),
+    boxes: (payload.boxes ?? []).map((box) => ({
+      name: box.name,
+      offset_xyz: box.offsetXyz,
+      size_xyz: box.sizeXyz,
     })),
     library_root: payload.libraryRoot ?? undefined,
     overwrite: payload.overwrite,

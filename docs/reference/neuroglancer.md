@@ -19,6 +19,14 @@ is at 0, and every layer must fit inside the extent at its offset; a crop and it
 labels can so be shown where they lie in the full volume. Each layer keeps its own
 shape and is stored as converted, without padding.
 
+A dataset may also have boxes (`ConversionInput.boxes`): a name, an offset and a
+size in voxels, XYZ, marking a region such as where a crop was cut. A box holds no
+data and has no cover or TIFF copy; it must fit inside the extent, and its name
+follows the layer-id rule and differs from every layer and other box. A
+segmentation layer may have a color (`LayerInput.color`, `#RRGGBB`, stored
+lowercase): the viewer shows every label of the layer in it. Without one,
+Neuroglancer gives each label its own color.
+
 The output is OME-Zarr v0.5 metadata with sharded Zarr v3 arrays. Array axes are
 ZYX; physical axis names, units, and scale transforms are explicit. A layer placed
 at an offset also has a translation, the offset in nanometers, on every pyramid
@@ -42,8 +50,10 @@ a folder named by its save name, holding only:
 Save names and layer ids use only letters, digits, `.`, `_` and `-`, and do not
 start with `.`; `metadata` is not a layer id. The manifest (`schema_version` 2)
 records layer order, shape and offset (`layers[].offset_xyz`, voxels; absent in
-datasets converted before offsets, read as 0), dtype, voxel size, conversion
-settings, status and library metadata; its paths (`layers[].relative_path`, `cover_images[].relative_path`)
+datasets converted before offsets, read as 0), dtype, segmentation color
+(`layers[].rendering.color`, only when given), boxes (`boxes[]` with `id`, `name`,
+`offset_xyz` and `shape_xyz` in voxels; absent when there are none), voxel size,
+conversion settings, status and library metadata; its paths (`layers[].relative_path`, `cover_images[].relative_path`)
 are relative to the `.zarr` folder. zarr-python opens the `.zarr` folder and lists
 only the layers, with a warning that `metadata` is not part of the hierarchy.
 
@@ -53,8 +63,10 @@ neither crops nor changes the data type, so the copies always match the Zarr
 data; other files in the source folder are not copied.
 
 Segmentation layers support label picking and slice overlays. The viewer can
-also expose the same voxels as a volume-rendered image layer. It does not
-generate meshes or Neuroglancer Precomputed output.
+also expose the same voxels as a volume-rendered image layer, in the layer's color
+when it has one. It does not generate meshes or Neuroglancer Precomputed output.
+Each box opens as its own annotation layer holding one axis-aligned box, named
+after the box (see [viewer.py](../../apps/server/fastfib_server/neuroglancer/viewer.py)).
 
 ## Validation and browser state
 
@@ -62,7 +74,7 @@ Validation separates expensive source inspection from mutable request checks:
 
 | Source inspection | Request preflight |
 | --- | --- |
-| Resolved directories, ordered TIFF list, count, shapes, dtypes, and file signatures | Dataset/save/layer names, order and role, layer offsets and extent, voxel size, conversion settings, library root, overwrite conflicts |
+| Resolved directories, ordered TIFF list, count, shapes, dtypes, and file signatures | Dataset/save/layer names, order and role, layer offsets and extent, segmentation colors, boxes and their extent, voxel size, conversion settings, library root, overwrite conflicts |
 
 Successful API validation returns an opaque `validationId`, scoped to
 `X-FastFIB-ClientId` and held in a short-lived server-process cache. Start rebinds
@@ -171,8 +183,10 @@ The Library lists the filtered datasets on the left, each with its last update
 date (MM/DD/YY). The chosen dataset (the first listed by default) is shown on
 the right: its title with the voxel size and dimensions below it, the
 description and hashtags (edited together with the pencil), and its layers
-grouped as Images and Segmentations. The checked layers open together with
-"Open in Neuroglancer". The tooltip of a layer placed at an offset gives its size and offset.
+grouped as Images and Segmentations, then its Boxes. The checked layers and boxes
+open together with "Open in Neuroglancer". The tooltip of a layer placed at an
+offset gives its size and offset, that of a colored segmentation its color, and
+that of a box its size and offset.
 
 Beside the title, a preview shows the cover of one image layer, named on the
 image; segmentation covers are not shown. The arrows step through the image
@@ -220,9 +234,14 @@ uv run fastfib-neuroglancer-convert \
   --layer image:image:/path/to/tiffs \
   --layer labels:segmentation:/path/to/crop_labels \
   --layer-offset labels:1200,800,350 \
+  --layer-color labels:#f28c28 \
+  --box crop:1200,800,350:500,500,200 \
   --library-root /path/to/library \
   --include-tiffs   # optional: also copy the source TIFFs
 ```
+
+`--layer-offset name:x,y,z`, `--layer-color name:#RRGGBB` and
+`--box name:x,y,z:w,h,d` (offset, then size, in voxels) are repeatable and optional.
 
 To rebuild the layer covers of converted datasets after the cover rule changes (all
 ready datasets when no folder names are given; manifests and layers are not

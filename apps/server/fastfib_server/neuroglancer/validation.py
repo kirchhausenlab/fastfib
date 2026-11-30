@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import math
+import re
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
@@ -28,6 +29,18 @@ class LayerInput:
     # Position of the layer's first voxel in the dataset, in voxels. The first layer sits at 0 and sets the
     # dataset's extent; every other layer must fit inside it at its offset.
     offset_xyz: tuple[int, int, int] = (0, 0, 0)
+    # Segmentation layers only: the color Neuroglancer gives every label, "#rrggbb". None: the viewer's own.
+    color: str | None = None
+
+
+@dataclass(frozen=True)
+class BoxInput:
+    """A labelled box marking a region of the dataset, such as where a crop was cut; it holds no data.
+    Offset and size are in voxels, XYZ, and the box must fit inside the first layer's extent."""
+
+    name: str
+    offset_xyz: tuple[int, int, int]
+    size_xyz: tuple[int, int, int]
 
 
 @dataclass(frozen=True)
@@ -54,6 +67,7 @@ class ConversionInput:
     hashtags: tuple[str, ...] = ()
     # Also copy each layer's source TIFFs into ``<name>_tiff/<layer id>/``.
     include_tiffs: bool = False
+    boxes: tuple[BoxInput, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -66,6 +80,14 @@ class LayerValidation:
     shape_zyx: tuple[int, int, int]
     file_signatures: tuple[tuple[int, int], ...]
     offset_zyx: tuple[int, int, int] = (0, 0, 0)
+    color: str | None = None
+
+
+@dataclass(frozen=True)
+class BoxValidation:
+    name: str
+    offset_zyx: tuple[int, int, int]
+    shape_zyx: tuple[int, int, int]
 
 
 @dataclass(frozen=True)
@@ -76,6 +98,12 @@ class ValidationResult:
     output_dir: Path
     shape_zyx: tuple[int, int, int] | None
     layers: list[LayerValidation]
+    boxes: list[BoxValidation] = field(default_factory=list)
+
+
+COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+# A layer as the request checks resolve it: name, kind, source folder, offset ZYX, color.
+ResolvedLayer = tuple[str, str, Path, tuple[int, int, int], str | None]
 
 
 def _output_dir(library_root: Path, slug: str) -> Path:
@@ -119,8 +147,12 @@ def _offset_zyx(offset_xyz: Sequence[int]) -> tuple[int, int, int]:
     return (int(z), int(y), int(x))
 
 
+def _whole_numbers(values: Sequence[int]) -> bool:
+    return len(values) == 3 and all(isinstance(v, int) and not isinstance(v, bool) for v in values)
+
+
 def _offset_problem(name: str, index: int, offset_xyz: Sequence[int]) -> str | None:
-    if len(offset_xyz) != 3 or not all(isinstance(v, int) and not isinstance(v, bool) for v in offset_xyz):
+    if not _whole_numbers(offset_xyz):
         return f"Layer {name!r}: the offset must be three whole numbers of voxels (X, Y, Z)."
     if any(v < 0 for v in offset_xyz):
         return f"Layer {name!r}: offset values must not be negative."
@@ -144,81 +176,132 @@ def _extent_problem(layers: Sequence[tuple[str, tuple[int, int, int], tuple[int,
     return None
 
 
+def _color_problem(name: str, kind: str, color: str | None) -> tuple[str | None, str | None]:
+    """The layer's color normalized to lowercase "#rrggbb" (None when not given), or why it is refused."""
+    text = (color or "").strip()
+    if not text:
+        return None, None
+    if kind != "segmentation":
+        return None, f"Layer {name!r}: a color applies only to segmentation layers."
+    if not COLOR_RE.fullmatch(text):
+        return None, f"Layer {name!r}: the color must be written #RRGGBB, such as #f28c28, not {text!r}."
+    return text.lower(), None
+
+
+def _box_problem(box: BoxInput, index: int, taken: set[str]) -> str | None:
+    name = box.name.strip()
+    if not is_safe_slug(name):
+        return f"Box #{index + 1} has an unsafe name."
+    if name in RESERVED_LAYER_IDS:
+        return f"Box #{index + 1} cannot be named {name!r}: the name is reserved."
+    if name in taken:
+        return f"Box {name!r}: the name is already used by a layer or another box."
+    if not _whole_numbers(box.offset_xyz) or not _whole_numbers(box.size_xyz):
+        return f"Box {name!r}: the offset and size must be three whole numbers of voxels each (X, Y, Z)."
+    if any(v < 0 for v in box.offset_xyz):
+        return f"Box {name!r}: offset values must not be negative."
+    if any(v < 1 for v in box.size_xyz):
+        return f"Box {name!r}: size values must be at least 1 voxel."
+    return None
+
+
+def _boxes_extent_problem(extent: tuple[int, int, int], boxes: Sequence[BoxValidation]) -> str | None:
+    """Why a box does not fit inside the first layer's extent (ZYX); None when every box fits."""
+    for box in boxes:
+        end = tuple(o + s for o, s in zip(box.offset_zyx, box.shape_zyx))
+        if any(e > limit for e, limit in zip(end, extent)):
+            return (
+                f"Box {box.name!r}: XYZ size [{box.shape_zyx[2]}, {box.shape_zyx[1]}, {box.shape_zyx[0]}] at offset "
+                f"[{box.offset_zyx[2]}, {box.offset_zyx[1]}, {box.offset_zyx[0]}] ends at "
+                f"[{end[2]}, {end[1]}, {end[0]}], outside the dataset's extent [{extent[2]}, {extent[1]}, {extent[0]}] "
+                "(the first layer's shape)."
+            )
+    return None
+
+
 def _validate_cheap_fields(
     request: ConversionInput,
     *,
     library_root: Path,
     allowed_roots: Sequence[Path],
-) -> tuple[list[tuple[str, str, Path, tuple[int, int, int]]], ValidationResult | None]:
+) -> tuple[list[ResolvedLayer], list[BoxValidation], ValidationResult | None]:
     """Validate fields that do not require opening source TIFFs, returning the first error."""
     slug = request.output_slug.strip()
+
+    def fail(reason: str) -> tuple[list[ResolvedLayer], list[BoxValidation], ValidationResult]:
+        return [], [], _invalid_result(library_root, slug, reason)
+
     if not request.dataset_name.strip():
-        return [], _invalid_result(library_root, slug, "Dataset display name is required.")
+        return fail("Dataset display name is required.")
     if not is_safe_slug(slug):
-        return [], _invalid_result(
-            library_root,
-            slug,
-            "Save name must use only letters, numbers, '.', '_', or '-' and must not start with '.'.",
-        )
+        return fail("Save name must use only letters, numbers, '.', '_', or '-' and must not start with '.'.")
 
     voxel = request.voxel_size_nm_xyz
     if not all(math.isfinite(value) and value > 0 for value in (voxel.x, voxel.y, voxel.z)):
-        return [], _invalid_result(library_root, slug, "Voxel size values must all be finite and greater than zero.")
+        return fail("Voxel size values must all be finite and greater than zero.")
     if not request.layers:
-        return [], _invalid_result(library_root, slug, "At least one layer is required.")
+        return fail("At least one layer is required.")
 
     for field_name, shape in (
         ("Chunk shape", request.chunk_shape_zyx),
         ("Shard shape", request.shard_shape_zyx),
     ):
         if shape is not None and (len(shape) != 3 or any(int(value) <= 0 for value in shape)):
-            return [], _invalid_result(library_root, slug, f"{field_name} values must all be greater than zero.")
+            return fail(f"{field_name} values must all be greater than zero.")
     compressor = (request.compressor or "zstd").strip().lower()
     if compressor not in {"zstd", "none", "raw", "uncompressed"}:
-        return [], _invalid_result(library_root, slug, f"Unsupported compressor {compressor!r}.")
+        return fail(f"Unsupported compressor {compressor!r}.")
     if request.compressor_level is not None and not 0 <= request.compressor_level <= 9:
-        return [], _invalid_result(library_root, slug, "Compressor level must be between 0 and 9.")
+        return fail("Compressor level must be between 0 and 9.")
     if request.verify_samples is not None and not 0 <= request.verify_samples <= 1000:
-        return [], _invalid_result(library_root, slug, "Verification samples must be between 0 and 1000.")
+        return fail("Verification samples must be between 0 and 1000.")
 
     output_dir = _output_dir(library_root, slug)
     try:
         output_dir.relative_to(library_root.resolve())
     except ValueError:
-        return [], _invalid_result(library_root, slug, "Save name resolves outside the Neuroglancer library root.")
+        return fail("Save name resolves outside the Neuroglancer library root.")
 
-    resolved_layers: list[tuple[str, str, Path, tuple[int, int, int]]] = []
+    resolved_layers: list[ResolvedLayer] = []
     seen_names: set[str] = set()
     for idx, layer in enumerate(request.layers):
         name = layer.name.strip()
         if not is_safe_slug(name):
-            return [], _invalid_result(library_root, slug, f"Layer #{idx + 1} has an unsafe name.")
+            return fail(f"Layer #{idx + 1} has an unsafe name.")
         if name in RESERVED_LAYER_IDS:
-            return [], _invalid_result(
-                library_root, slug, f"Layer #{idx + 1} cannot be named {name!r}: the name is reserved."
-            )
+            return fail(f"Layer #{idx + 1} cannot be named {name!r}: the name is reserved.")
         if name in seen_names:
-            return [], _invalid_result(library_root, slug, f"Duplicate layer name: {name!r}.")
+            return fail(f"Duplicate layer name: {name!r}.")
         seen_names.add(name)
         if layer.kind not in LAYER_KINDS:
-            return [], _invalid_result(library_root, slug, f"Layer {name!r} has invalid kind {layer.kind!r}.")
+            return fail(f"Layer {name!r} has invalid kind {layer.kind!r}.")
         problem = _offset_problem(name, idx, layer.offset_xyz)
         if problem:
-            return [], _invalid_result(library_root, slug, problem)
+            return fail(problem)
+        color, problem = _color_problem(name, layer.kind, layer.color)
+        if problem:
+            return fail(problem)
         try:
             source_dir = require_path(layer.source_dir, allowed_roots, "dir", f"Layer {name!r} source")
         except PathRejected as exc:
-            return [], _invalid_result(library_root, slug, str(exc.detail))
-        resolved_layers.append((name, layer.kind, source_dir, _offset_zyx(layer.offset_xyz)))
+            return fail(str(exc.detail))
+        resolved_layers.append((name, layer.kind, source_dir, _offset_zyx(layer.offset_xyz), color))
+
+    boxes: list[BoxValidation] = []
+    for idx, box in enumerate(request.boxes):
+        problem = _box_problem(box, idx, seen_names)
+        if problem:
+            return fail(problem)
+        seen_names.add(box.name.strip())
+        boxes.append(BoxValidation(box.name.strip(), _offset_zyx(box.offset_xyz), _offset_zyx(box.size_xyz)))
 
     # Overwriting deletes the dataset folder: it must not be, hold or lie inside a source folder, and
     # what is already there must be a dataset of an earlier conversion.
-    problem = outputs_overlap_problem(
-        [output_dir], [source_dir for _, _, source_dir, _ in resolved_layers]
-    ) or replace_dataset_problem(output_dir)
+    sources = [source_dir for _name, _kind, source_dir, _offset, _color in resolved_layers]
+    problem = outputs_overlap_problem([output_dir], sources) or replace_dataset_problem(output_dir)
     if problem:
-        return [], _invalid_result(library_root, slug, problem)
-    return resolved_layers, None
+        return fail(problem)
+    return resolved_layers, boxes, None
 
 
 def _file_signature(path: Path) -> tuple[int, int]:
@@ -253,6 +336,7 @@ def _result_from_layers(
     request: ConversionInput,
     library_root: Path,
     layers: list[LayerValidation],
+    boxes: list[BoxValidation],
 ) -> ValidationResult:
     slug = request.output_slug.strip()
     output_dir = _output_dir(library_root, slug)
@@ -264,6 +348,7 @@ def _result_from_layers(
         output_dir=output_dir,
         shape_zyx=layers[0].shape_zyx,
         layers=layers,
+        boxes=boxes,
     )
 
 
@@ -274,7 +359,7 @@ def validate_conversion_input(
     allowed_roots: Sequence[Path],
 ) -> ValidationResult:
     slug = request.output_slug.strip()
-    resolved_layers, invalid = _validate_cheap_fields(
+    resolved_layers, boxes, invalid = _validate_cheap_fields(
         request,
         library_root=library_root,
         allowed_roots=allowed_roots,
@@ -282,8 +367,10 @@ def validate_conversion_input(
     if invalid is not None:
         return invalid
 
-    first_metadata: list[tuple[str, str, Path, list[Path], tuple[int, int], np.dtype, tuple[int, int, int]]] = []
-    for name, kind, source_dir, offset_zyx in resolved_layers:
+    first_metadata: list[
+        tuple[str, str, Path, list[Path], tuple[int, int], np.dtype, tuple[int, int, int], str | None]
+    ] = []
+    for name, kind, source_dir, offset_zyx, color in resolved_layers:
         try:
             tiff_paths = list_top_level_tiffs_natural(source_dir)
         except PermissionError:
@@ -321,11 +408,13 @@ def validate_conversion_input(
                 slug,
                 f"Layer {name!r}: segmentation layers must use an integer dtype, got {dtype_name!r}.",
             )
-        first_metadata.append((name, kind, source_dir, tiff_paths, shape2d, dtype, offset_zyx))
+        first_metadata.append((name, kind, source_dir, tiff_paths, shape2d, dtype, offset_zyx, color))
 
-    problem = _extent_problem(
-        [(name, (len(paths), *shape2d), offset) for name, _kind, _dir, paths, shape2d, _dtype, offset in first_metadata]
-    )
+    layer_extents = [
+        (name, (len(paths), *shape2d), offset)
+        for name, _kind, _dir, paths, shape2d, _dtype, offset, _ in first_metadata
+    ]
+    problem = _extent_problem(layer_extents) or _boxes_extent_problem(layer_extents[0][1], boxes)
     if problem:
         return _invalid_result(library_root, slug, problem)
 
@@ -335,7 +424,7 @@ def validate_conversion_input(
     metadata_tasks = (
         (name, paths[path_index], shape2d, dtype)
         for path_index in range(1, max(len(item[3]) for item in first_metadata))
-        for name, _kind, _source_dir, paths, shape2d, dtype, _offset in first_metadata
+        for name, _kind, _source_dir, paths, shape2d, dtype, _offset, _color in first_metadata
         if path_index < len(paths)
     )
     shutdown_early = False
@@ -366,7 +455,7 @@ def validate_conversion_input(
             executor.shutdown(wait=True)
 
     validated_layers: list[LayerValidation] = []
-    for name, kind, source_dir, paths, shape2d, dtype, offset_zyx in first_metadata:
+    for name, kind, source_dir, paths, shape2d, dtype, offset_zyx, color in first_metadata:
         try:
             signatures = tuple(_file_signature(path) for path in paths)
         except OSError as exc:
@@ -381,9 +470,10 @@ def validate_conversion_input(
                 shape_zyx=(len(paths), int(shape2d[0]), int(shape2d[1])),
                 file_signatures=signatures,
                 offset_zyx=offset_zyx,
+                color=color,
             )
         )
-    return _result_from_layers(request, library_root, validated_layers)
+    return _result_from_layers(request, library_root, validated_layers, boxes)
 
 
 def rebind_cached_validation(
@@ -394,7 +484,7 @@ def rebind_cached_validation(
     allowed_roots: Sequence[Path],
 ) -> ValidationResult | None:
     """Reuse TIFF inspection only when every selected source file is demonstrably unchanged."""
-    resolved_layers, invalid = _validate_cheap_fields(
+    resolved_layers, boxes, invalid = _validate_cheap_fields(
         request,
         library_root=library_root,
         allowed_roots=allowed_roots,
@@ -403,7 +493,7 @@ def rebind_cached_validation(
         return invalid
     cached_by_source = {layer.source_dir: layer for layer in cached.layers}
     rebound: list[LayerValidation] = []
-    for name, kind, source_dir, offset_zyx in resolved_layers:
+    for name, kind, source_dir, offset_zyx, color in resolved_layers:
         source = cached_by_source.get(source_dir)
         if source is None:
             return None
@@ -431,12 +521,14 @@ def rebind_cached_validation(
                 shape_zyx=source.shape_zyx,
                 file_signatures=source.file_signatures,
                 offset_zyx=offset_zyx,
+                color=color,
             )
         )
     problem = _extent_problem([(layer.name, layer.shape_zyx, layer.offset_zyx) for layer in rebound])
+    problem = problem or _boxes_extent_problem(rebound[0].shape_zyx, boxes)
     if problem:
         return _invalid_result(library_root, request.output_slug.strip(), problem)
-    return _result_from_layers(request, library_root, rebound)
+    return _result_from_layers(request, library_root, rebound, boxes)
 
 
 def validation_to_json(result: ValidationResult) -> dict:
@@ -455,7 +547,16 @@ def validation_to_json(result: ValidationResult) -> dict:
                 "dtype": layer.dtype.name,
                 "xyzShape": [layer.shape_zyx[2], layer.shape_zyx[1], layer.shape_zyx[0]],
                 "xyzOffset": [layer.offset_zyx[2], layer.offset_zyx[1], layer.offset_zyx[0]],
+                "color": layer.color,
             }
             for layer in result.layers
+        ],
+        "boxes": [
+            {
+                "name": box.name,
+                "xyzOffset": [box.offset_zyx[2], box.offset_zyx[1], box.offset_zyx[0]],
+                "xyzShape": [box.shape_zyx[2], box.shape_zyx[1], box.shape_zyx[0]],
+            }
+            for box in result.boxes
         ],
     }

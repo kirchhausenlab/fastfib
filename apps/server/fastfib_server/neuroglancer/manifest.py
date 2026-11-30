@@ -187,6 +187,7 @@ def make_base_manifest(
     status: str,
     created_at: str | None = None,
     error: str | None = None,
+    boxes: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     now = utc_now_iso()
     manifest: dict[str, Any] = {
@@ -200,6 +201,8 @@ def make_base_manifest(
         "voxel_size_nm_xyz": voxel_size_nm_xyz,
         "shape_xyz": shape_xyz_dict(shape_zyx),
         "layers": layers,
+        # Labelled boxes with no data (see validation.BoxInput); the key is absent when there are none.
+        **({"boxes": boxes} if boxes else {}),
         "conversion": conversion,
         "cover_images": [],
         "hashtags": [],

@@ -40,6 +40,7 @@ from fastfib_server.neuroglancer.manifest import (
     zarr_root,
 )
 from fastfib_server.neuroglancer.validation import (
+    BoxValidation,
     ConversionInput,
     LayerValidation,
     ValidationResult,
@@ -826,7 +827,18 @@ def _layer_manifest_entry(layer: LayerValidation, *, multiscale_levels: int) -> 
             "default_visible": True,
             "volume_render": layer.kind == "segmentation",
             **({"hide_zero": True} if layer.kind == "segmentation" else {}),
+            **({"color": layer.color} if layer.color else {}),
         },
+    }
+
+
+def _box_manifest_entry(box: BoxValidation) -> dict[str, Any]:
+    return {
+        "id": box.name,
+        "name": box.name,
+        # Voxels from the dataset's origin to the box's first voxel, and its size (see validation.BoxInput).
+        "offset_xyz": shape_xyz_dict(box.offset_zyx),
+        "shape_xyz": shape_xyz_dict(box.shape_zyx),
     }
 
 
@@ -885,6 +897,7 @@ def convert_dataset(
     write_root_group(zarr_dir)
     voxel = voxel_size_dict(request.voxel_size_nm_xyz.x, request.voxel_size_nm_xyz.y, request.voxel_size_nm_xyz.z)
     initial_layers = [_layer_manifest_entry(layer, multiscale_levels=0) for layer in validation.layers]
+    boxes = [_box_manifest_entry(box) for box in validation.boxes]
     manifest = make_base_manifest(
         dataset_id=slug,
         slug=slug,
@@ -895,6 +908,7 @@ def convert_dataset(
         conversion=settings,
         status="converting",
         created_at=created_at,
+        boxes=boxes,
     )
     write_manifest(manifest_path(staging_dir, slug), manifest)
 
@@ -952,6 +966,7 @@ def convert_dataset(
             conversion=settings,
             status="ready",
             created_at=created_at,
+            boxes=boxes,
         )
         ready_manifest["cover_images"] = [
             {"layer_id": layer["id"], "relative_path": cover_relative_path(layer["id"])} for layer in complete_layers
@@ -1002,6 +1017,19 @@ def main(argv: list[str] | None = None) -> None:
         default=[],
         help="Place a smaller layer inside the first one, as name:x,y,z in voxels; repeatable. Default 0,0,0.",
     )
+    parser.add_argument(
+        "--layer-color",
+        action="append",
+        default=[],
+        help="Color of a segmentation layer's labels in the viewer, as name:#RRGGBB; repeatable.",
+    )
+    parser.add_argument(
+        "--box",
+        action="append",
+        default=[],
+        help="A labelled box with no data, such as where a crop was cut, as name:x,y,z:w,h,d in voxels "
+        "(offset, then size); repeatable.",
+    )
     parser.add_argument("--library-root", default=os.environ.get("FASTFIB_NEUROGLANCER_ROOT"))
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--description", default="", help="Markdown description shown in the library.")
@@ -1018,7 +1046,7 @@ def main(argv: list[str] | None = None) -> None:
     except Exception as exc:
         raise SystemExit("--voxel-size must be formatted as x,y,z") from exc
 
-    from fastfib_server.neuroglancer.validation import LayerInput, VoxelSizeNm
+    from fastfib_server.neuroglancer.validation import BoxInput, LayerInput, VoxelSizeNm
     from fastfib_server.neuroglancer.manifest import default_library_root
 
     offsets: dict[str, tuple[int, int, int]] = {}
@@ -1032,15 +1060,46 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"--layer-offset given twice for layer {name!r}")
         offsets[name] = (ox, oy, oz)
 
+    colors: dict[str, str] = {}
+    for raw in args.layer_color:
+        name, sep, color = raw.partition(":")
+        if not sep or not name or not color:
+            raise SystemExit("--layer-color must be formatted as name:#RRGGBB")
+        if name in colors:
+            raise SystemExit(f"--layer-color given twice for layer {name!r}")
+        colors[name] = color
+
+    boxes: list[BoxInput] = []
+    for raw in args.box:
+        try:
+            name, offset, size = raw.split(":")
+            bx, by, bz = (int(part) for part in offset.split(","))
+            bw, bh, bd = (int(part) for part in size.split(","))
+        except ValueError as exc:
+            raise SystemExit("--box must be formatted as name:x,y,z:w,h,d with whole numbers") from exc
+        if any(box.name == name for box in boxes):
+            raise SystemExit(f"--box given twice for {name!r}")
+        boxes.append(BoxInput(name=name, offset_xyz=(bx, by, bz), size_xyz=(bw, bh, bd)))
+
     layers = []
     for raw in args.layer:
         try:
             name, kind, source = raw.split(":", 2)
         except ValueError as exc:
             raise SystemExit("--layer must be formatted as name:kind:/absolute/source_dir") from exc
-        layers.append(LayerInput(name=name, kind=kind, source_dir=source, offset_xyz=offsets.pop(name, (0, 0, 0))))
+        layers.append(
+            LayerInput(
+                name=name,
+                kind=kind,
+                source_dir=source,
+                offset_xyz=offsets.pop(name, (0, 0, 0)),
+                color=colors.pop(name, None),
+            )
+        )
     if offsets:
         raise SystemExit(f"--layer-offset names no --layer: {', '.join(sorted(offsets))}")
+    if colors:
+        raise SystemExit(f"--layer-color names no --layer: {', '.join(sorted(colors))}")
 
     root = Path(args.library_root).expanduser().resolve() if args.library_root else default_library_root()
     result = convert_dataset(
@@ -1053,6 +1112,7 @@ def main(argv: list[str] | None = None) -> None:
             description=normalize_description(args.description),
             hashtags=tuple(normalize_hashtags(args.hashtag)),
             include_tiffs=bool(args.include_tiffs),
+            boxes=tuple(boxes),
         ),
         library_root=root,
         allowed_roots=fs_roots.configured_fs_roots().roots,

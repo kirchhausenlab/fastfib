@@ -414,6 +414,15 @@ async function mockApi(page: Page) {
                   dtype: "uint32",
                   shape_xyz: { x: 1024, y: 1024, z: 300 },
                   multiscale_levels: 3,
+                  rendering: { color: "#f28c28" },
+                },
+              ],
+              boxes: [
+                {
+                  id: "crop",
+                  name: "crop",
+                  offset_xyz: { x: 100, y: 200, z: 10 },
+                  shape_xyz: { x: 500, y: 500, z: 50 },
                 },
               ],
               conversion: {},
@@ -603,6 +612,15 @@ test("neuroglancer converts and browses the library", async ({ page }, testInfo)
   await expect(page.getByRole("spinbutton", { name: "Compression level" })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Compressor" }).selectOption("zstd");
   await page.screenshot({ path: "test-results/neuroglancer-convert-light-wide.png", fullPage: true });
+  // A segmentation layer takes a color; a box marks a region without data.
+  await page.getByRole("button", { name: "Add layer" }).click();
+  await page.getByRole("combobox", { name: /^Type/ }).nth(1).selectOption("segmentation");
+  await page.getByRole("textbox", { name: /^Color/ }).fill("#f28c28");
+  await expect(page.getByLabel("Pick the color of layer_2")).toHaveValue("#f28c28");
+  await page.getByRole("button", { name: "Add box" }).click();
+  await expect(page.getByRole("spinbutton", { name: /^Size X/ })).toHaveValue("1");
+  await expectNoAccessibilityViolations(page);
+  await page.screenshot({ path: "test-results/neuroglancer-convert-boxes-light-wide.png", fullPage: true });
   await page.getByRole("radio", { name: "Library" }).click();
   await expect(page.getByRole("heading", { name: "Sample volume" })).toBeVisible();
   const fibsemFilter = page.getByRole("group", { name: "Filter by hashtag" }).getByRole("button", { name: /#fibsem/ });
@@ -613,6 +631,7 @@ test("neuroglancer converts and browses the library", async ({ page }, testInfo)
   await page.getByRole("button", { name: /Segmented cell/ }).click();
   await expect(page.getByRole("heading", { name: "Segmented cell" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Segmentations" }).getByText("mito", { exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Boxes" }).getByRole("checkbox", { name: "crop" })).toBeChecked();
   await expect(page.getByText("Segmentation 3D helper", { exact: true })).toBeVisible();
   await expect(page.getByText("09/03/26", { exact: true })).toBeVisible();
   await expect(page.getByText("5x5x10nm - 1024 x 1024 x 300 voxels", { exact: true })).toBeVisible();

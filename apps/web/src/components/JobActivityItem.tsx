@@ -245,7 +245,11 @@ function getJobDetails(job: JobSummary, doneText: string, pctValue: number): str
       ...job.layers.map(
         (layer) =>
           `${layer.kind} ${layer.name}: ${layer.source_dir}` +
-          (layer.offset_xyz.some(Boolean) ? ` at X, Y, Z ${layer.offset_xyz.join(", ")}` : ""),
+          (layer.offset_xyz.some(Boolean) ? ` at X, Y, Z ${layer.offset_xyz.join(", ")}` : "") +
+          (layer.color ? `, color ${layer.color}` : ""),
+      ),
+      ...job.boxes.map(
+        (box) => `box ${box.name}: XYZ ${box.size_xyz.join(" x ")} at X, Y, Z ${box.offset_xyz.join(", ")}`,
       ),
     ];
   }

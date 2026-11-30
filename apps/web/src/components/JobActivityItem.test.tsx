@@ -31,13 +31,22 @@ describe("Neuroglancer job progress", () => {
       libraryRoot: "/data/library",
       outputDir: "/data/library/dataset",
       includeTiffs: false,
-      layers: [{ name: "raw", kind: "image", source_dir: "/data/raw", offset_xyz: [0, 0, 0] }],
+      layers: [
+        { name: "raw", kind: "image", source_dir: "/data/raw", offset_xyz: [0, 0, 0], color: null },
+        { name: "labels", kind: "segmentation", source_dir: "/data/labels", offset_xyz: [5, 6, 1], color: "#f28c28" },
+      ],
+      boxes: [{ name: "crop", offset_xyz: [5, 6, 1], size_xyz: [10, 20, 3] }],
     };
 
-    render(<JobActivityItem job={job} nowMs={Date.now()} queuePosition={null} onStop={vi.fn()} onRemove={vi.fn()} />);
+    const { container } = render(
+      <JobActivityItem job={job} nowMs={Date.now()} queuePosition={null} onStop={vi.fn()} onRemove={vi.fn()} />,
+    );
 
     expect(screen.getAllByText(/256\.0 MiB \/ 2\.0 GiB/)).not.toHaveLength(0);
     expect(screen.getByText(/~1:05/)).toBeInTheDocument();
+    const details = container.querySelector("details pre")?.textContent ?? "";
+    expect(details).toContain("segmentation labels: /data/labels at X, Y, Z 5, 6, 1, color #f28c28");
+    expect(details).toContain("box crop: XYZ 10 x 20 x 3 at X, Y, Z 5, 6, 1");
   });
 });
 

@@ -12,6 +12,7 @@ import {
   validateNeuroglancerConversion,
 } from "../api/neuroglancer";
 import type {
+  NeuroglancerBoxInput,
   NeuroglancerConfig,
   NeuroglancerUnreadableDataset,
   NeuroglancerConflict,
@@ -43,6 +44,7 @@ const ReactMarkdown = lazy(() => import("react-markdown"));
 import { normalizePathname } from "../lib/paths";
 
 type LayerRow = NeuroglancerLayerInput & { id: string };
+type BoxRow = NeuroglancerBoxInput & { id: string };
 type TabKey = "convert" | "library";
 type LibrarySortKey = "name" | "updated";
 /** "fit" fills the preview frame (cropping the image); "full" shows the whole image. */
@@ -59,6 +61,9 @@ type MetadataEditorState = {
 
 const DEFAULT_VOXEL: VoxelSizeNm = { x: 1, y: 1, z: 1 };
 const NO_OFFSET: VoxelOffset = { x: 0, y: 0, z: 0 };
+const AXES = ["x", "y", "z"] as const;
+const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
+const COLOR = /^#[0-9A-Fa-f]{6}$/;
 const DESCRIPTION_MAX_LENGTH = 10_000;
 // Wait for typing to pause before asking the server for the filtered library.
 const LIBRARY_FILTER_DELAY_MS = 250;
@@ -143,18 +148,22 @@ function advancedSettingsError(
   return null;
 }
 
+function isSafeName(name: string): boolean {
+  return SAFE_NAME.test(name) && !name.startsWith(".");
+}
+
 function cheapConversionError(
   datasetName: string,
   outputSlug: string,
   voxel: VoxelSizeNm,
   layers: LayerRow[],
+  boxes: BoxRow[],
   advancedError: string | null,
   validation: NeuroglancerValidationResponse | null,
 ): string | null {
   if (!datasetName.trim()) return "Dataset name is required.";
-  const safeName = /^[A-Za-z0-9._-]+$/;
   const outputName = outputSlug.trim();
-  if (!safeName.test(outputName) || outputName.startsWith(".") || outputName === "." || outputName === "..") {
+  if (!isSafeName(outputName)) {
     return "Save name must use only letters, numbers, '.', '_', or '-' and must not start with '.'.";
   }
   if (![voxel.x, voxel.y, voxel.z].every((value) => Number.isFinite(value) && value > 0)) {
@@ -164,7 +173,7 @@ function cheapConversionError(
   const names = new Set<string>();
   for (const [index, layer] of layers.entries()) {
     const layerName = layer.name.trim();
-    if (!safeName.test(layerName) || layerName.startsWith(".") || layerName === "." || layerName === "..") {
+    if (!isSafeName(layerName)) {
       return `Layer #${index + 1} has an unsafe name.`;
     }
     if (names.has(layerName)) return `Duplicate layer name: ${layerName}.`;
@@ -187,6 +196,27 @@ function cheapConversionError(
       inspected.xyzShape.some((size, axis) => offset[axis] + size > extent[axis])
     ) {
       return `Layer ${layer.name}: at ${formatOffset(layer.offsetXyz)} it does not fit inside the first layer (XYZ ${formatShape(extent)}).`;
+    }
+    const color = layer.color?.trim();
+    if (layer.kind === "segmentation" && color && !COLOR.test(color)) {
+      return `Layer ${layer.name}: the color must be written #RRGGBB, such as #f28c28.`;
+    }
+  }
+  for (const [index, box] of boxes.entries()) {
+    const boxName = box.name.trim();
+    if (!isSafeName(boxName)) return `Box #${index + 1} has an unsafe name.`;
+    if (names.has(boxName)) return `Box ${boxName}: the name is already used by a layer or another box.`;
+    names.add(boxName);
+    const offset = AXES.map((axis) => box.offsetXyz[axis]);
+    const size = AXES.map((axis) => box.sizeXyz[axis]);
+    if (!offset.every((value) => Number.isInteger(value) && value >= 0)) {
+      return `Box ${boxName}: the offset must be whole numbers of voxels, 0 or more.`;
+    }
+    if (!size.every((value) => Number.isInteger(value) && value >= 1)) {
+      return `Box ${boxName}: the size must be whole numbers of voxels, 1 or more.`;
+    }
+    if (extent && size.some((value, axis) => offset[axis] + value > extent[axis])) {
+      return `Box ${boxName}: at ${formatOffset(box.offsetXyz)} it does not fit inside the first layer (XYZ ${formatShape(extent)}).`;
     }
   }
   return advancedError;
@@ -228,8 +258,9 @@ export default function NeuroglancerPage() {
   const [slugTouched, setSlugTouched] = useState(false);
   const [voxel, setVoxel] = useState<VoxelSizeNm>(DEFAULT_VOXEL);
   const [layers, setLayers] = useState<LayerRow[]>([
-    { id: "layer_raw", name: "raw", kind: "image", sourceDir: "", offsetXyz: { ...NO_OFFSET } },
+    { id: "layer_raw", name: "raw", kind: "image", sourceDir: "", offsetXyz: { ...NO_OFFSET }, color: "" },
   ]);
+  const [boxes, setBoxes] = useState<BoxRow[]>([]);
   const [pickerLayerId, setPickerLayerId] = useState<string | null>(null);
   // Empty until the server's defaults load; converting waits for them.
   const [chunkInput, setChunkInput] = useState("");
@@ -361,8 +392,8 @@ export default function NeuroglancerPage() {
     [compressed, config, configError, parsedChunk, parsedCompressorLevel, parsedShard, parsedVerifySamples],
   );
   const formError = useMemo(
-    () => cheapConversionError(datasetName, outputSlug, voxel, layers, advancedError, validation.data),
-    [advancedError, datasetName, layers, outputSlug, validation.data, voxel],
+    () => cheapConversionError(datasetName, outputSlug, voxel, layers, boxes, advancedError, validation.data),
+    [advancedError, boxes, datasetName, layers, outputSlug, validation.data, voxel],
   );
 
   const conversionPayload = useCallback(
@@ -370,7 +401,14 @@ export default function NeuroglancerPage() {
       datasetName,
       outputSlug,
       voxelSizeNmXyz: voxel,
-      layers: layers.map(({ name, kind, sourceDir, offsetXyz }) => ({ name, kind, sourceDir, offsetXyz })),
+      layers: layers.map(({ name, kind, sourceDir, offsetXyz, color }) => ({
+        name,
+        kind,
+        sourceDir,
+        offsetXyz,
+        color,
+      })),
+      boxes: boxes.map(({ name, offsetXyz, sizeXyz }) => ({ name, offsetXyz, sizeXyz })),
       libraryRoot: requestLibraryRoot,
       overwrite: false,
       chunkShapeZyx: parsedChunk ?? undefined,
@@ -383,6 +421,7 @@ export default function NeuroglancerPage() {
       includeTiffs,
     }),
     [
+      boxes,
       includeTiffs,
       compressed,
       compressor,
@@ -439,6 +478,7 @@ export default function NeuroglancerPage() {
       setOpenError(null);
       const selected = selectedLayersByDataset[dataset.slug] ?? {};
       const layerIds = dataset.layers.filter((layer) => selected[layer.id] !== false).map((layer) => layer.id);
+      const boxIds = (dataset.boxes ?? []).filter((box) => selected[box.id] !== false).map((box) => box.id);
       const hasSegmentationLayer = dataset.layers.some((layer) => layer.kind === "segmentation");
       if (layerIds.length === 0) {
         setOpenError("Select at least one layer to open.");
@@ -448,7 +488,7 @@ export default function NeuroglancerPage() {
       try {
         const data = await openNeuroglancerDataset({
           datasetId: dataset.slug,
-          layerIds,
+          layerIds: [...layerIds, ...boxIds],
           libraryRoot: requestLibraryRoot,
           includeSegmentationVolume: hasSegmentationLayer ? (volumeHelperByDataset[dataset.slug] ?? true) : false,
           publicBaseUrl: window.location.origin,
@@ -620,6 +660,7 @@ export default function NeuroglancerPage() {
                         kind: "image",
                         sourceDir: "",
                         offsetXyz: { ...NO_OFFSET },
+                        color: "",
                       },
                     ]);
                     invalidateValidation();
@@ -723,7 +764,7 @@ export default function NeuroglancerPage() {
                       </IconButton>
                     </div>
                     <div className={styles.layerOffset}>
-                      {(["x", "y", "z"] as const).map((axis) => (
+                      {AXES.map((axis) => (
                         <Field
                           key={axis}
                           label={`Offset ${axis.toUpperCase()}`}
@@ -749,10 +790,101 @@ export default function NeuroglancerPage() {
                           />
                         </Field>
                       ))}
+                      {layer.kind === "segmentation" ? (
+                        <LayerColorField
+                          layerName={layer.name}
+                          value={layer.color ?? ""}
+                          onChange={(next) =>
+                            setLayers((prev) =>
+                              prev.map((item) => (item.id === layer.id ? { ...item, color: next } : item)),
+                            )
+                          }
+                        />
+                      ) : null}
                     </div>
                   </div>
                 ))}
               </div>
+
+              <div className={styles.layerHeader}>
+                <div className={styles.sectionTitle}>Boxes</div>
+                <Tooltip content="Mark a region with a labelled box that holds no data, such as where a crop was cut. It opens in Neuroglancer as an annotation.">
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      setBoxes((prev) => [
+                        ...prev,
+                        {
+                          id: createId("box"),
+                          name: `box_${prev.length + 1}`,
+                          offsetXyz: { ...NO_OFFSET },
+                          sizeXyz: { x: 1, y: 1, z: 1 },
+                        },
+                      ])
+                    }
+                  >
+                    Add box
+                  </Button>
+                </Tooltip>
+              </div>
+              {boxes.length > 0 ? (
+                <div className={styles.layerList}>
+                  {boxes.map((box) => (
+                    <div key={box.id} className={styles.boxRow}>
+                      <Field label="Name" explanation="Name shown for this box in Neuroglancer.">
+                        <TextInput
+                          value={box.name}
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            setBoxes((prev) =>
+                              prev.map((item) => (item.id === box.id ? { ...item, name: next } : item)),
+                            );
+                          }}
+                        />
+                      </Field>
+                      {(["offsetXyz", "sizeXyz"] as const).flatMap((part) =>
+                        AXES.map((axis) => (
+                          <Field
+                            key={`${part}-${axis}`}
+                            label={`${part === "offsetXyz" ? "Offset" : "Size"} ${axis.toUpperCase()}`}
+                            unit="voxels"
+                            className={styles.offsetField}
+                            explanation={
+                              part === "offsetXyz"
+                                ? `Where the box's first voxel sits inside the first layer, along ${axis.toUpperCase()}.`
+                                : `The box's size along ${axis.toUpperCase()}; it must fit inside the first layer.`
+                            }
+                          >
+                            <NumberInput
+                              min={part === "offsetXyz" ? 0 : 1}
+                              step={1}
+                              value={box[part][axis]}
+                              onChange={(event) => {
+                                const next = Number.parseFloat(event.target.value);
+                                if (!Number.isFinite(next)) return;
+                                setBoxes((prev) =>
+                                  prev.map((item) =>
+                                    item.id === box.id ? { ...item, [part]: { ...item[part], [axis]: next } } : item,
+                                  ),
+                                );
+                              }}
+                            />
+                          </Field>
+                        )),
+                      )}
+                      <IconButton
+                        label={`Remove box ${box.name}`}
+                        variant="quiet"
+                        size="compact"
+                        className={styles.boxRemove}
+                        onClick={() => setBoxes((prev) => prev.filter((item) => item.id !== box.id))}
+                      >
+                        <TrashIcon />
+                      </IconButton>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
 
               <ActionBar>
                 <Button
@@ -774,7 +906,7 @@ export default function NeuroglancerPage() {
                   {validation.error}
                 </Alert>
               ) : null}
-              {validation.data ? <ValidationResult data={validation.data} layers={layers} /> : null}
+              {validation.data ? <ValidationResult data={validation.data} layers={layers} boxes={boxes} /> : null}
             </div>
 
             <AdvancedOptions
@@ -1252,7 +1384,8 @@ function DatasetDetail({
                     `Include the ${layer.name} layer when this dataset opens.` +
                     (layer.offset_xyz && Object.values(layer.offset_xyz).some(Boolean)
                       ? ` It covers XYZ ${formatShape(layer.shape_xyz)} voxels, placed at ${formatOffset(layer.offset_xyz)}.`
-                      : "")
+                      : "") +
+                    (layer.rendering?.color ? ` Its labels are shown in ${layer.rendering.color}.` : "")
                   }
                   checked={selectedLayers[layer.id] !== false}
                   onChange={(event) => onToggleLayer(layer.id, event.target.checked)}
@@ -1261,6 +1394,21 @@ function DatasetDetail({
             </fieldset>
           );
         })}
+        {dataset.boxes?.length ? (
+          <fieldset className={styles.volumeGroup}>
+            <legend className={styles.volumeGroupLegend}>Boxes</legend>
+            {dataset.boxes.map((box) => (
+              <Checkbox
+                key={box.id}
+                className={styles.volumeOption}
+                label={box.name}
+                explanation={`Show the ${box.name} box, which holds no data, when this dataset opens. It marks XYZ ${formatShape(box.shape_xyz)} voxels at ${formatOffset(box.offset_xyz)}.`}
+                checked={selectedLayers[box.id] !== false}
+                onChange={(event) => onToggleLayer(box.id, event.target.checked)}
+              />
+            ))}
+          </fieldset>
+        ) : null}
       </div>
 
       <div className={styles.detailActions}>
@@ -1296,33 +1444,90 @@ function TrashIcon() {
 }
 
 /** Each layer as the server inspected it; a layer it did not get to (validation stopped earlier) is not valid. */
-function ValidationResult({ data, layers }: { data: NeuroglancerValidationResponse; layers: LayerRow[] }) {
+function ValidationResult({
+  data,
+  layers,
+  boxes,
+}: {
+  data: NeuroglancerValidationResponse;
+  layers: LayerRow[];
+  boxes: BoxRow[];
+}) {
   return (
     <ValidationSummary
       valid={data.valid}
       title="Conversion validation"
       reasons={data.reasons}
-      items={layers.map((layer) => {
-        const inspected = data.layers.find((item) => item.sourceDir === layer.sourceDir);
-        return {
-          key: layer.id,
-          title: layer.name,
-          valid: inspected !== undefined,
-          path: layer.sourceDir,
-          meta: inspected ? (
-            <>
+      items={[
+        ...layers.map((layer) => {
+          const inspected = data.layers.find((item) => item.sourceDir === layer.sourceDir);
+          return {
+            key: layer.id,
+            title: layer.name,
+            valid: inspected !== undefined,
+            path: layer.sourceDir,
+            meta: inspected ? (
+              <>
+                <span>{layer.kind}</span>
+                <span>XYZ {formatShape(inspected.xyzShape)}</span>
+                {Object.values(layer.offsetXyz).some(Boolean) ? <span>at {formatOffset(layer.offsetXyz)}</span> : null}
+                <span>{inspected.tifCount} TIFFs</span>
+                <span>{inspected.dtype}</span>
+                {layer.kind === "segmentation" && layer.color?.trim() ? (
+                  <span>color {layer.color.trim().toLowerCase()}</span>
+                ) : null}
+              </>
+            ) : (
               <span>{layer.kind}</span>
-              <span>XYZ {formatShape(inspected.xyzShape)}</span>
-              {Object.values(layer.offsetXyz).some(Boolean) ? <span>at {formatOffset(layer.offsetXyz)}</span> : null}
-              <span>{inspected.tifCount} TIFFs</span>
-              <span>{inspected.dtype}</span>
+            ),
+          };
+        }),
+        // A box is valid once the server checked it against the extent: it is then in the response.
+        ...boxes.map((box) => ({
+          key: box.id,
+          title: box.name,
+          valid: data.valid && data.boxes.some((item) => item.name === box.name.trim()),
+          meta: (
+            <>
+              <span>box</span>
+              <span>XYZ {formatShape(box.sizeXyz)}</span>
+              <span>at {formatOffset(box.offsetXyz)}</span>
             </>
-          ) : (
-            <span>{layer.kind}</span>
           ),
-        };
-      })}
+        })),
+      ]}
     />
+  );
+}
+
+/** A segmentation layer's label color: typed as #RRGGBB or picked; empty for Neuroglancer's own colors. */
+function LayerColorField({
+  layerName,
+  value,
+  onChange,
+}: {
+  layerName: string;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const valid = COLOR.test(value.trim());
+  return (
+    <div className={styles.colorControl}>
+      <Field
+        label="Color"
+        className={styles.colorField}
+        explanation="The color of every label of this layer in Neuroglancer, as #RRGGBB. Empty: Neuroglancer gives each label its own color."
+      >
+        <TextInput value={value} placeholder="none" onChange={(event) => onChange(event.target.value)} />
+      </Field>
+      <input
+        type="color"
+        className={styles.colorSwatch}
+        aria-label={`Pick the color of ${layerName}`}
+        value={valid ? value.trim().toLowerCase() : "#000000"}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
   );
 }
 

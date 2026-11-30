@@ -37,6 +37,7 @@ from fastfib_server.neuroglancer.manifest import (
 )
 from fastfib_server.neuroglancer.serve import serve_dataset_file
 from fastfib_server.neuroglancer.validation import (
+    BoxInput,
     ConversionInput,
     LayerInput,
     ValidationResult,
@@ -69,6 +70,22 @@ class LayerRequestModel(BaseModel):
     kind: Literal["image", "segmentation"]
     source_dir: str = Field(..., min_length=1)
     offset_xyz: LayerOffsetModel = Field(default_factory=LayerOffsetModel)
+    # Segmentation layers only: "#RRGGBB" (see validation.LayerInput); empty or null: none.
+    color: str | None = None
+
+
+class BoxSizeModel(BaseModel):
+    x: int = Field(..., ge=1)
+    y: int = Field(..., ge=1)
+    z: int = Field(..., ge=1)
+
+
+class BoxRequestModel(BaseModel):
+    """A labelled box with no data, in voxels (see validation.BoxInput)."""
+
+    name: str = Field(..., min_length=1)
+    offset_xyz: LayerOffsetModel = Field(default_factory=LayerOffsetModel)
+    size_xyz: BoxSizeModel
 
 
 class ConversionRequestModel(BaseModel):
@@ -76,6 +93,7 @@ class ConversionRequestModel(BaseModel):
     output_slug: str = Field(..., min_length=1)
     voxel_size_nm_xyz: VoxelSizeNmModel
     layers: list[LayerRequestModel] = Field(..., min_length=1)
+    boxes: list[BoxRequestModel] = Field(default_factory=list)
     library_root: str | None = None
     overwrite: bool = False
     chunk_shape_zyx: list[int] | None = None
@@ -209,9 +227,18 @@ def _conversion_input(payload: ConversionRequestModel) -> ConversionInput:
                 kind=layer.kind,
                 source_dir=layer.source_dir,
                 offset_xyz=(layer.offset_xyz.x, layer.offset_xyz.y, layer.offset_xyz.z),
+                color=layer.color,
             )
             for layer in payload.layers
         ],
+        boxes=tuple(
+            BoxInput(
+                name=box.name,
+                offset_xyz=(box.offset_xyz.x, box.offset_xyz.y, box.offset_xyz.z),
+                size_xyz=(box.size_xyz.x, box.size_xyz.y, box.size_xyz.z),
+            )
+            for box in payload.boxes
+        ),
         overwrite=bool(payload.overwrite),
         chunk_shape_zyx=shape(payload.chunk_shape_zyx),
         shard_shape_zyx=shape(payload.shard_shape_zyx),
@@ -392,8 +419,17 @@ def start_conversion_endpoint(
                 "kind": layer.kind,
                 "source_dir": str(layer.source_dir),
                 "offset_xyz": [layer.offset_zyx[2], layer.offset_zyx[1], layer.offset_zyx[0]],
+                "color": layer.color,
             }
             for layer in validation.layers
+        ],
+        boxes=[
+            {
+                "name": box.name,
+                "offset_xyz": [box.offset_zyx[2], box.offset_zyx[1], box.offset_zyx[0]],
+                "size_xyz": [box.shape_zyx[2], box.shape_zyx[1], box.shape_zyx[0]],
+            }
+            for box in validation.boxes
         ],
     )
     jobs_api.launch_or_queue_job(

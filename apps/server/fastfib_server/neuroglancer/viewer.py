@@ -43,13 +43,15 @@ def image_shader() -> str:
     )
 
 
-def segmentation_volume_shader() -> str:
+def segmentation_volume_shader(color: str | None = None) -> str:
+    """Labels above 0 in one color: the layer's "#rrggbb" when it has one, otherwise green."""
+    red, green, blue = (int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)) if color else (0.0, 0.85, 0.45)
     return (
         "#uicontrol float opacity slider(min=0, max=1, default=0.35)\n"
         "void main() {\n"
         "  float v = float(getDataValue());\n"
         "  if (v <= 0.0) { discard; }\n"
-        "  emitRGBA(vec4(0.0, 0.85, 0.45, opacity));\n"
+        f"  emitRGBA(vec4({red:.4g}, {green:.4g}, {blue:.4g}, opacity));\n"
         "}\n"
     )
 
@@ -72,6 +74,27 @@ def _center_position_xyz(shape_xyz: dict[str, float]) -> list[float]:
     return [max(0.0, shape_xyz[axis] - 1.0) / 2.0 for axis in ("x", "y", "z")]
 
 
+def box_annotation_layer(box: dict[str, Any], dimensions: dict[str, Any]) -> dict[str, Any]:
+    """A manifest box as a Neuroglancer annotation layer holding one axis-aligned box, in voxels."""
+    box_id = str(box.get("id") or box.get("name"))
+    offset = _xyz(box, "offset_xyz", positive=False)
+    size = _xyz(box, "shape_xyz", positive=True)
+    return {
+        "type": "annotation",
+        "name": box_id,
+        "source": {"url": "local://annotations", "transform": {"outputDimensions": dimensions}},
+        "annotations": [
+            {
+                "type": "axis_aligned_bounding_box",
+                "id": box_id,
+                "pointA": [offset[axis] for axis in ("x", "y", "z")],
+                "pointB": [offset[axis] + size[axis] for axis in ("x", "y", "z")],
+                "description": str(box.get("name") or box_id),
+            }
+        ],
+    }
+
+
 def build_viewer_state(
     manifest: dict[str, Any],
     *,
@@ -90,6 +113,7 @@ def build_viewer_state(
         kind = str(layer.get("kind") or "image")
         if kind == "segmentation":
             rendering = layer.get("rendering") if isinstance(layer.get("rendering"), dict) else {}
+            color = rendering.get("color") if isinstance(rendering.get("color"), str) else None
             layers.append(
                 {
                     "type": "segmentation",
@@ -97,6 +121,8 @@ def build_viewer_state(
                     "source": source,
                     "visible": bool(rendering.get("default_visible", True)),
                     "hideSegmentZero": bool(rendering.get("hide_zero", True)),
+                    # Every label in the layer's color; without one, Neuroglancer colors each label itself.
+                    **({"segmentDefaultColor": color} if color else {}),
                 }
             )
             if include_segmentation_volume:
@@ -108,7 +134,7 @@ def build_viewer_state(
                         "visible": bool(rendering.get("volume_render", True)),
                         "volumeRendering": True,
                         "opacity": 0.35,
-                        "shader": segmentation_volume_shader(),
+                        "shader": segmentation_volume_shader(color),
                     }
                 )
         else:
@@ -126,8 +152,14 @@ def build_viewer_state(
 
     voxel = _xyz(manifest, "voxel_size_nm_xyz", positive=True)
     shape = _xyz(manifest, "shape_xyz", positive=False)
+    dimensions = {axis: [voxel[axis], "nm"] for axis in ("x", "y", "z")}
+    for box in manifest.get("boxes", []):
+        box_id = str(box.get("id") or box.get("name"))
+        if selected is not None and box_id not in selected:
+            continue
+        layers.append(box_annotation_layer(box, dimensions))
     return {
-        "dimensions": {axis: [voxel[axis], "nm"] for axis in ("x", "y", "z")},
+        "dimensions": dimensions,
         "position": _center_position_xyz(shape),
         "layers": layers,
         "layout": "4panel",

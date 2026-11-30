@@ -68,7 +68,11 @@ export type NeuroglancerConvertJobSummary = {
     kind: "image" | "segmentation";
     source_dir: string;
     offset_xyz: [number, number, number];
+    /** Segmentation layers only: "#rrggbb", or null. */
+    color: string | null;
   }>;
+  /** Labelled boxes with no data, in voxels. */
+  boxes: Array<{ name: string; offset_xyz: [number, number, number]; size_xyz: [number, number, number] }>;
 };
 
 export type AlignJobSummary = {

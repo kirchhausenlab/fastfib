@@ -11,7 +11,9 @@ from fastfib.utils.utils import get_model_ndim
 
 
 def normalize_z_score(array, mean, std):
-    array = (array - mean) / (std)
+    if std == 0:
+        return array - mean
+    array = (array - mean) / std
     return array
 
 
@@ -131,7 +133,10 @@ class DataTransform(object):
         detector_volumes = volume.split(1, dim=0)
         volume_input = detector_volumes[self.input_detector_index]
         volume_target = detector_volumes[self.target_detector_index]
-        mask = volume_input < 255
+        if self.split == "test":
+            mask = volume_input < 255
+        else:
+            mask = (volume_input < 255) & (volume_target < 255)
 
         stats = self.global_stats[metadata["experiment_index"]]
         input_stats = self.cached_input_stats[metadata["experiment_index"]]
@@ -214,6 +219,14 @@ def make_webdataset(
         empty_check=False,
         seed=seed,
     )
+    if resampled and seed is not None:
+        # WebDataset.create_url_iterator omits seed/deterministic on ResampledShardList; set them explicitly.
+        dataset.pipeline[0] = wds.shardlists.ResampledShardList(
+            urls,
+            seed=int(seed),
+            deterministic=True,
+            empty_check=False,
+        )
 
     dataset = dataset.decode(custom_decoder).map(partial(load_and_transform_webdataset, transform=transform))
     return dataset

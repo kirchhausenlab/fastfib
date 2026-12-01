@@ -449,6 +449,11 @@ def _validate_optim_section(cfg, section_name: str) -> None:
         f"{section_name}.optim.warmup_steps",
         min_value=0,
     )
+    if warmup_steps >= total_steps:
+        raise ValueError(
+            f"{section_name}.optim.warmup_steps ({warmup_steps}) must be smaller than "
+            f"{section_name}.optim.total_steps ({total_steps})."
+        )
 
     fused_default = optim_name == "adamw"
     fused_adamw = _as_bool(
@@ -588,6 +593,11 @@ def _validate_training_runtime_section(
         OmegaConf.select(cfg, f"{section_name}.halt_steps", default=section.optim.total_steps),
         f"{section_name}.halt_steps",
     )
+    if section.halt_steps > section.optim.total_steps:
+        raise ValueError(
+            f"{section_name}.halt_steps ({section.halt_steps}) must be <= "
+            f"{section_name}.optim.total_steps ({section.optim.total_steps})."
+        )
 
 
 def _validate_deblur_specific_section(cfg, section_name: str, *, model_ndim: int, creates_model: bool = True) -> None:
@@ -639,9 +649,15 @@ def _validate_deblur_specific_section(cfg, section_name: str, *, model_ndim: int
     section.sigma_max = sigma_max
 
 
-def _validate_train_deblur_section(cfg, *, model_ndim: int, command: str | None) -> None:
+def _validate_train_deblur_section(
+    cfg,
+    *,
+    model_ndim: int,
+    command: str | None,
+    inference_uses_base: bool = False,
+) -> None:
     if OmegaConf.select(cfg, "train_deblur", default=None) is None:
-        if command in {None, "train_deblur", "inference"}:
+        if command in {None, "train_deblur"} or (command == "inference" and not inference_uses_base):
             raise ValueError("train_deblur section is required.")
         return
 
@@ -657,7 +673,12 @@ def _validate_train_deblur_section(cfg, *, model_ndim: int, command: str | None)
     if command == "train_deblur" and not base_ckpt:
         raise ValueError("train_deblur.base_ckpt is required.")
     section.base_ckpt = base_ckpt
-    _validate_deblur_specific_section(cfg, "train_deblur", model_ndim=model_ndim)
+    _validate_deblur_specific_section(
+        cfg,
+        "train_deblur",
+        model_ndim=model_ndim,
+        creates_model=(command != "inference"),
+    )
 
 
 def _as_config_path(value, field_name: str, *, required: bool) -> str:
@@ -794,6 +815,11 @@ def _validate_config(cfg, *, command: str | None = None) -> None:
             _validate_inference_section(cfg, model_ndim=model_ndim)
         return
 
+    inference_uses_base = False
+    if command == "inference":
+        _validate_inference_section(cfg, model_ndim=model_ndim)
+        inference_uses_base = all(float(v) == 0.0 for v in cfg.inference.sigma)
+
     has_train_section = OmegaConf.select(cfg, "train", default=None) is not None
     has_finetune_section = OmegaConf.select(cfg, "finetune", default=None) is not None
     if has_train_section:
@@ -802,11 +828,16 @@ def _validate_config(cfg, *, command: str | None = None) -> None:
         raise ValueError("train section is required.")
 
     if command in {None, "train_deblur", "inference"} and has_train_section:
-        _validate_train_deblur_section(cfg, model_ndim=model_ndim, command=command)
+        _validate_train_deblur_section(
+            cfg,
+            model_ndim=model_ndim,
+            command=command,
+            inference_uses_base=inference_uses_base,
+        )
     elif command == "inference" and has_finetune_section:
         _validate_finetune_section(cfg, model_ndim=model_ndim)
 
-    if command in {None, "inference"}:
+    if command is None:
         _validate_inference_section(cfg, model_ndim=model_ndim)
 
 

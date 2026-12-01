@@ -231,7 +231,7 @@ def inspect_stack_preprocess_capabilities(
     return infos, capabilities
 
 
-def _stack_cache_key(paths: Sequence[Path]) -> tuple[str, int, tuple[str, ...]] | None:
+def _stack_cache_key(paths: Sequence[Path]) -> tuple[str, int, tuple[tuple[str, int, int], ...]] | None:
     if not paths:
         return None
     parent = paths[0].parent
@@ -239,9 +239,12 @@ def _stack_cache_key(paths: Sequence[Path]) -> tuple[str, int, tuple[str, ...]] 
         return None
     try:
         directory_mtime_ns = parent.stat().st_mtime_ns
+        file_signatures = tuple(
+            (path.name, int(st.st_mtime_ns), int(st.st_size)) for path in paths for st in (path.stat(),)
+        )
     except OSError:
         return None
-    return str(parent), int(directory_mtime_ns), tuple(path.name for path in paths)
+    return str(parent), int(directory_mtime_ns), file_signatures
 
 
 def remember_stack_preprocess_capabilities(

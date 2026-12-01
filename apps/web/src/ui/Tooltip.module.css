@@ -39,6 +39,17 @@
     visibility 0s linear var(--motion-fast);
 }
 
+.bottom {
+  top: calc(100% + 7px);
+  bottom: auto;
+  transform: translateY(-3px);
+}
+
+.alignRight {
+  left: auto;
+  right: 0;
+}
+
 .anchor:hover > .bubble,
 .anchor:focus-within > .bubble {
   opacity: 1;

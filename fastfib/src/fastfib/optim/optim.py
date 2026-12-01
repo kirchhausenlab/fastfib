@@ -94,6 +94,8 @@ def get_lr(optimizer):
 def adjust_learning_rate(optimizer, step, train_section):
     warmup_steps = train_section.optim.warmup_steps
     total_steps = train_section.optim.total_steps
+    if warmup_steps >= total_steps:
+        raise ValueError(f"optim.warmup_steps ({warmup_steps}) must be smaller than optim.total_steps ({total_steps}).")
     lr = get_eff_lr(train_section)
     min_lr = float(train_section.optim.min_lr)
 
@@ -101,9 +103,8 @@ def adjust_learning_rate(optimizer, step, train_section):
     if step < warmup_steps:
         lr = lr * step / warmup_steps
     else:
-        lr = min_lr + (lr - min_lr) * 0.5 * (
-            1.0 + math.cos(math.pi * (step - warmup_steps) / (total_steps - warmup_steps))
-        )
+        progress = min(max((step - warmup_steps) / (total_steps - warmup_steps), 0.0), 1.0)
+        lr = min_lr + (lr - min_lr) * 0.5 * (1.0 + math.cos(math.pi * progress))
     for param_group in optimizer.param_groups:
         if "lr_scale" in param_group:
             param_group["lr"] = lr * param_group["lr_scale"]

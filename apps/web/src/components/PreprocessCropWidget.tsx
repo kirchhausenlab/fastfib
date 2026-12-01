@@ -289,7 +289,28 @@ export default function PreprocessCropWidget({
     );
   };
 
-  const cursor = mode === "pan" ? (dragRef.current ? "grabbing" : "grab") : hoverHandle ? "crosshair" : "crosshair";
+  const zoomAtRef = useRef(zoomAt);
+  zoomAtRef.current = zoomAt;
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const anchor = toSvgPoint(svg, event.clientX, event.clientY);
+      zoomAtRef.current(Math.exp(event.deltaY * 0.0015), anchor);
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const handleCursor =
+    hoverHandle === "x0" || hoverHandle === "x1"
+      ? "ew-resize"
+      : hoverHandle === "y0" || hoverHandle === "y1"
+        ? "ns-resize"
+        : "crosshair";
+  const cursor = mode === "pan" ? (dragRef.current ? "grabbing" : "grab") : handleCursor;
   const previewLabel =
     preview?.source === "reduced"
       ? "Reduced-page overview"
@@ -381,13 +402,6 @@ export default function PreprocessCropWidget({
                 preserveAspectRatio="none"
                 role="img"
                 aria-label="Crop selection"
-                onWheel={(event) => {
-                  event.preventDefault();
-                  const svg = svgRef.current;
-                  if (!svg) return;
-                  const anchor = toSvgPoint(svg, event.clientX, event.clientY);
-                  zoomAt(Math.exp(event.deltaY * 0.0015), anchor);
-                }}
                 onPointerMove={(event) => {
                   const svg = svgRef.current;
                   if (!svg) return;

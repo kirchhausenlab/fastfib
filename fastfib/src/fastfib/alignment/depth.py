@@ -133,10 +133,12 @@ def _distances(along, sideways, lags, shifts_px):
             likeness = along[i, k] / np.nanmean(ceiling[i : i + lag])
             both = []
             for curve in ruler[min(i + lag // 2, n - 2)]:
-                if not np.all(np.isfinite(curve)) or curve[-2] - curve[-1] <= 0:
+                if not np.all(np.isfinite(curve)):
                     both.append(np.nan)
                 elif likeness >= curve[-1]:
                     both.append(np.interp(-likeness, -curve, shifts_px))
+                elif curve[-2] - curve[-1] <= 0:
+                    both.append(np.nan)
                 else:  # beyond the ruler: its last slope is continued
                     both.append(
                         shifts_px[-1]

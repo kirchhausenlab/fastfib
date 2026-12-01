@@ -189,6 +189,7 @@ class SingleDeviceMuonWithAuxAdam(torch.optim.Optimizer):
         for group in param_groups:
             assert "use_muon" in group
             if group["use_muon"]:
+                group["params"] = sorted(group["params"], key=lambda x: x.size(), reverse=True)
                 _muon_init_group(group)
             else:
                 _adam_init_group(group)

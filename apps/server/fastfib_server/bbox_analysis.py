@@ -166,6 +166,10 @@ def _bbox_for_tiff_path(path_text: str) -> tuple[int, int, int, int] | None:
         )
 
 
+def _bbox_for_tiff_chunk(paths: Sequence[str]) -> list[tuple[int, int, int, int] | None]:
+    return [_bbox_for_tiff_path(path) for path in paths]
+
+
 @dataclass(frozen=True)
 class BBoxRun:
     z0: int

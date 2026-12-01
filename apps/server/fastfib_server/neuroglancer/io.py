@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import struct
 import zlib
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -10,11 +11,12 @@ import tifffile
 from scipy import ndimage
 
 from fastfib.slices import list_slice_files
+from fastfib_server.fs_roots import filter_paths_within_roots
 
 
-def list_top_level_tiffs_natural(dir_path: Path) -> list[Path]:
+def list_top_level_tiffs_natural(dir_path: Path, allowed_roots: Sequence[Path] | None = None) -> list[Path]:
     """The slices of a source folder, in FastFIB's slice order (see ``fastfib.slices``)."""
-    return list_slice_files(dir_path)
+    return filter_paths_within_roots(list_slice_files(dir_path), allowed_roots)
 
 
 def read_tiff_2d(path: Path) -> np.ndarray:

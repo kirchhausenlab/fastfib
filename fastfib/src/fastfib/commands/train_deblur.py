@@ -208,7 +208,14 @@ class TrainDeblur(TrainingLoopBase):
         self.base_model.eval()
         self.deblur_model.eval()
 
-        val_loss_sums = {}
+        val_loss_sums = {
+            "n2n": torch.zeros((), device=self.device, dtype=torch.float64),
+        }
+        if self.lambda_anchor > 0:
+            val_loss_sums["anchor"] = torch.zeros((), device=self.device, dtype=torch.float64)
+        if self.lambda_zero_consistency > 0:
+            val_loss_sums["zero"] = torch.zeros((), device=self.device, dtype=torch.float64)
+        val_loss_sums["total"] = torch.zeros((), device=self.device, dtype=torch.float64)
         sample_count = torch.zeros((), device=self.device, dtype=torch.float64)
 
         with torch.inference_mode():

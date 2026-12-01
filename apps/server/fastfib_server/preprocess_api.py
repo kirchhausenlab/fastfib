@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import atexit
 import math
 import os
 import threading
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -15,7 +17,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from fastfib_server.bbox_analysis import _bbox_for_tiff_path, _init_worker, compress_bboxes_to_runs
+from fastfib_server.bbox_analysis import _bbox_for_tiff_chunk, _init_worker, compress_bboxes_to_runs
 from fastfib_server.masking import (
     MaskCval,
     check_mask_cval_for_tiff,
@@ -63,9 +65,10 @@ def preview_primary_endpoint(
     x1: Annotated[int | None, Query(ge=1)] = None,
     y1: Annotated[int | None, Query(ge=1)] = None,
 ) -> Response:
-    resolved = fs_roots.require_path(dir, fs_roots.configured_fs_roots().roots, "dir", "Path")
+    roots = fs_roots.configured_fs_roots().roots
+    resolved = fs_roots.require_path(dir, roots, "dir", "Path")
 
-    tiff_files = list_top_level_tiffs(resolved)
+    tiff_files = list_top_level_tiffs(resolved, allowed_roots=roots)
     if not tiff_files:
         raise HTTPException(status_code=404, detail="Directory contains no .tif/.tiff files (top-level).")
 
@@ -352,23 +355,56 @@ def _run_bbox_job(job: BboxJobState, paths: list[Path], *, workers: int | None) 
             maxtasksperchild=250,
         )
         with job.lock:
+            if job.cancel_requested:
+                pool.terminate()
+                pool.join()
+                job.status = "halted"
+                job.finished_at_ms = _now_ms()
+                return
             job.pool = pool
 
         last_report = time.monotonic()
         bboxes: list[tuple[int, int, int, int] | None] = []
+        path_chunks = [[str(p) for p in paths[start : start + chunksize]] for start in range(0, len(paths), chunksize)]
+        max_in_flight = max(1, int(worker_count) * 2)
+        pending: deque[tuple[int, object]] = deque()
+        next_chunk = 0
 
-        for idx, bbox in enumerate(pool.imap(_bbox_for_tiff_path, (str(p) for p in paths), chunksize=chunksize)):
-            with job.lock:
-                if job.cancel_requested:
+        def submit_more() -> None:
+            nonlocal next_chunk
+            while next_chunk < len(path_chunks) and len(pending) < max_in_flight:
+                chunk = path_chunks[next_chunk]
+                pending.append((len(chunk), pool.apply_async(_bbox_for_tiff_chunk, (chunk,))))
+                next_chunk += 1
+
+        submit_more()
+        while pending:
+            _chunk_len, async_result = pending[0]
+            while not async_result.ready():  # type: ignore[attr-defined]
+                with job.lock:
+                    cancelled = job.cancel_requested
+                if cancelled:
                     pool.terminate()
+                    pool.join()
                     return
+                async_result.wait(timeout=0.05)  # type: ignore[attr-defined]
 
-            bboxes.append(bbox)
+            with job.lock:
+                cancelled = job.cancel_requested
+            if cancelled:
+                pool.terminate()
+                pool.join()
+                return
+
+            pending.popleft()
+            chunk_bboxes = async_result.get()  # type: ignore[attr-defined]
+            bboxes.extend(chunk_bboxes)
+            submit_more()
 
             now = time.monotonic()
-            if idx == len(paths) - 1 or now - last_report >= 0.35:
+            if len(bboxes) == len(paths) or now - last_report >= 0.35:
                 with job.lock:
-                    job.processed = idx + 1
+                    job.processed = len(bboxes)
                 last_report = now
 
         pool.close()
@@ -377,6 +413,10 @@ def _run_bbox_job(job: BboxJobState, paths: list[Path], *, workers: int | None) 
         runs = [run.to_dict() for run in compress_bboxes_to_runs(bboxes)]
 
         with job.lock:
+            if job.cancel_requested:
+                job.status = "halted"
+                job.finished_at_ms = _now_ms()
+                return
             job.processed = len(paths)
             job.runs = runs
             job.status = "completed"
@@ -393,13 +433,32 @@ def _run_bbox_job(job: BboxJobState, paths: list[Path], *, workers: int | None) 
         try:
             if pool is not None:
                 pool.terminate()  # type: ignore[has-type]
+                pool.join()  # type: ignore[has-type]
         except Exception:
             pass
     finally:
         with job.lock:
+            job.pool = None
             if job.cancel_requested and job.status == "running":
                 job.status = "halted"
                 job.finished_at_ms = _now_ms()
+
+
+def _shutdown_bbox_pools() -> None:
+    with _bbox_jobs_lock:
+        jobs = list(_bbox_jobs.values())
+    for job in jobs:
+        with job.lock:
+            job.cancel_requested = True
+            pool = job.pool
+        if pool is not None:
+            try:
+                pool.terminate()
+            except Exception:
+                pass
+
+
+atexit.register(_shutdown_bbox_pools)
 
 
 @router.post("/bbox-analysis/start")
@@ -407,9 +466,10 @@ def start_bbox_analysis_endpoint(
     payload: StartBboxAnalysisRequest, x_fastfib_clientid: str | None = Header(None)
 ) -> dict:
     client_id = require_client_id(x_fastfib_clientid)
-    resolved = fs_roots.require_path(payload.dir, fs_roots.configured_fs_roots().roots, "dir", "Path")
+    roots = fs_roots.configured_fs_roots().roots
+    resolved = fs_roots.require_path(payload.dir, roots, "dir", "Path")
 
-    tiff_files = list_top_level_tiffs(resolved)
+    tiff_files = list_top_level_tiffs(resolved, allowed_roots=roots)
     if not tiff_files:
         raise HTTPException(status_code=404, detail="Directory contains no .tif/.tiff files (top-level).")
 

@@ -71,4 +71,21 @@ describe("Pretrain settings", () => {
       error: "Learning rate must be a number greater than 0.",
     });
   });
+
+  it("replaces invalid disabled-stage step counts with valid integers above warmup and sigma ramp", () => {
+    const form = formFromSettings(RECIPE_3D);
+    const deblurOnly = toSettings({ ...form, baseSteps: "500.5", warmupSteps: "2000" }, { ...both, base: false });
+    expect("settings" in deblurOnly).toBe(true);
+    if ("settings" in deblurOnly) {
+      expect(Number.isInteger(deblurOnly.settings.base_steps)).toBe(true);
+      expect(deblurOnly.settings.base_steps).toBeGreaterThan(2000);
+    }
+
+    const baseOnly = toSettings({ ...form, deblurSteps: "42", sigmaRamp: "5000" }, { ...both, deblur: false });
+    expect("settings" in baseOnly).toBe(true);
+    if ("settings" in baseOnly) {
+      expect(Number.isInteger(baseOnly.settings.deblur_steps)).toBe(true);
+      expect(baseOnly.settings.deblur_steps).toBeGreaterThan(5000);
+    }
+  });
 });

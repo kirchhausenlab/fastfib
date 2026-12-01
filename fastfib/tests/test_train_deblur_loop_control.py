@@ -299,6 +299,50 @@ class TrainDeblurLoopControlTests(unittest.TestCase):
             self.assertIn("n2n", val_loss)
             self.assertIn("total", val_loss)
 
+    def test_validation_preinitializes_all_loss_keys_when_rank_has_zero_batches(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            train_dir = tmp_path / "train_deblur"
+            train_dir.mkdir()
+            base_ckpt = tmp_path / "base_last.pt"
+            save_ckpt(base_ckpt, _ToyBaseModel(weight=1.0), step=3, record=_BASE_RECORD)
+            task = self._build_task(
+                train_dir,
+                base_ckpt=base_ckpt,
+                halt_steps=1,
+                enable_validation=True,
+                lambda_zero_consistency=0.25,
+            )
+            task.lambda_anchor = 0.5
+            task.world_size = 2
+            task.rank = 0
+            task.val_loader = []  # Rank 0 received 0 batches; another rank supplied samples.
+
+            reduce_calls = []
+
+            def fake_all_reduce(tensor, op=None):
+                _ = op
+                reduce_calls.append(tensor)
+                if len(reduce_calls) == 1:
+                    tensor.fill_(2.0)  # global sample_count from other rank
+                else:
+                    tensor.fill_(4.0)
+
+            with (
+                patch("fastfib.commands.train_deblur.dist.is_available", return_value=True),
+                patch("fastfib.commands.train_deblur.dist.is_initialized", return_value=True),
+                patch("fastfib.commands.train_deblur.dist.all_reduce", side_effect=fake_all_reduce),
+                patch("fastfib.commands.train_deblur.sync_nodes"),
+            ):
+                val_loss = task.run_validation_step(5)
+
+            # 1 for sample_count + 4 pre-initialized keys (n2n, anchor, zero, total).
+            self.assertEqual(len(reduce_calls), 5)
+            self.assertEqual(set(val_loss.keys()), {"n2n", "anchor", "zero", "total"})
+            self.assertEqual(val_loss["total"], 2.0)
+
 
 if __name__ == "__main__":
     unittest.main()

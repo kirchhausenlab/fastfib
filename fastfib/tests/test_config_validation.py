@@ -109,6 +109,43 @@ class ConfigValidationTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "required"):
                 parse_config(str(self._config_path(f"config_finetune_{name}.yaml")), command="finetune")
 
+    def test_base_only_inference_with_default_config_does_not_require_deblur_sigma_max(self) -> None:
+        for name, sigma in (("config_default.yaml", "[0,0,0]"), ("config_default_2d.yaml", "[0,0]")):
+            with self.subTest(name=name):
+                parsed = parse_config(
+                    str(self._config_path(name)),
+                    overrides=[
+                        "exp_dir=/runs/base-only",
+                        "data.train_load_dir_list=[[/data/InLens,/data/ESB]]",
+                        "inference.load_ckpt=/runs/base-only/train/last.pt",
+                        f"inference.sigma={sigma}",
+                    ],
+                    command="inference",
+                )
+                self.assertTrue(all(v == 0.0 for v in parsed.inference.sigma))
+
+    def test_optim_warmup_and_halt_steps_bounds_are_validated(self) -> None:
+        from fastfib.optim.optim import adjust_learning_rate
+
+        cfg = _filled(OmegaConf.load(self._config_path("config_default.yaml")))
+        cfg.train.optim.total_steps = 100
+        cfg.train.optim.warmup_steps = 100
+        with self.assertRaisesRegex(ValueError, "warmup_steps.*must be smaller than"):
+            self._parse_temp_cfg(cfg, command="train")
+
+        cfg = _filled(OmegaConf.load(self._config_path("config_default.yaml")))
+        cfg.train.optim.total_steps = 100
+        cfg.train.optim.warmup_steps = 10
+        cfg.train.halt_steps = 101
+        with self.assertRaisesRegex(ValueError, "halt_steps.*must be <="):
+            self._parse_temp_cfg(cfg, command="train")
+
+        bad_section = OmegaConf.create(
+            {"batch_size": 1, "optim": {"base_lr": 1e-3, "min_lr": 0.0, "warmup_steps": 10, "total_steps": 10}}
+        )
+        with self.assertRaisesRegex(ValueError, "warmup_steps.*must be smaller than"):
+            adjust_learning_rate(object(), 5, bad_section)
+
     def test_2d_and_3d_templates_differ_only_in_run_settings(self) -> None:
         two = OmegaConf.to_container(self._load_template("config_finetune_2d.yaml"))
         three = OmegaConf.to_container(self._load_template("config_finetune_3d.yaml"))

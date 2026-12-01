@@ -35,9 +35,10 @@ def compute_mean_std(stats_list):
     count = sum(_count)
     if count == 0:
         raise ValueError("Every slice is fully masked; there are no pixels to normalise with.")
-    mean = sum([m * c / count for m, c in zip(_mean, _count)])
-    std = np.sqrt(sum([c * (s**2 + m**2) / count for m, c, s in zip(_mean, _count, _std)]) - mean**2)
-    return mean, std
+    mean = sum(m * c for m, c in zip(_mean, _count)) / count
+    variance = max(0.0, sum(c * (s**2 + (m - mean) ** 2) for m, c, s in zip(_mean, _count, _std)) / count)
+    std = float(np.sqrt(variance))
+    return float(mean), std
 
 
 def require_uint8(data, path):
@@ -208,7 +209,8 @@ class Preprocess:
             axes = metadata_0["axes"]
             volume_shape = metadata_0["shape"]
 
-            stats_list_0, stats_list_1 = [], []
+            stats_by_z_0: dict[int, tuple] = {}
+            stats_by_z_1: dict[int, tuple] = {}
             z_infos = list(enumerate(axes[0]))
             stage = f"preprocess {split_name} {i_exp + 1}/{len(load_dir_list)}"
             counts = {"z": 0, "samples": 0}
@@ -220,8 +222,8 @@ class Preprocess:
             failed = threading.Event()
 
             def process_z_group(group):
-                local_stats_0 = []
-                local_stats_1 = []
+                local_stats_0: dict[int, tuple] = {}
+                local_stats_1: dict[int, tuple] = {}
 
                 for z_info in z_infos_by_group[group]:
                     if failed.is_set():
@@ -240,8 +242,10 @@ class Preprocess:
                     volume = np.stack(volume, axis=1)
 
                     stats_0, stats_1 = zip(*list(stats))
-                    local_stats_0.extend(stats_0)
-                    local_stats_1.extend(stats_1)
+                    for z_index, stat_0, stat_1 in zip(z_valid, stats_0, stats_1):
+                        z_key = int(z_index)
+                        local_stats_0[z_key] = stat_0
+                        local_stats_1[z_key] = stat_1
 
                     tasks = []
                     for y_info in enumerate(axes[1]):
@@ -288,12 +292,14 @@ class Preprocess:
                         failed.set()
                     for future in group_futures:
                         local_stats_0, local_stats_1 = future.result()
-                        stats_list_0.extend(local_stats_0)
-                        stats_list_1.extend(local_stats_1)
+                        stats_by_z_0.update(local_stats_0)
+                        stats_by_z_1.update(local_stats_1)
             finally:
                 for writer in shard_writers:
                     writer.close()
 
+            stats_list_0 = [stats_by_z_0[z] for z in sorted(stats_by_z_0)]
+            stats_list_1 = [stats_by_z_1[z] for z in sorted(stats_by_z_1)]
             mean_0, std_0 = compute_mean_std(stats_list_0)
             mean_1, std_1 = compute_mean_std(stats_list_1)
             global_stats = {

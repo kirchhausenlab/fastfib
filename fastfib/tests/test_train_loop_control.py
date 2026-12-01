@@ -334,6 +334,56 @@ class TrainLoopControlTests(unittest.TestCase):
             ):
                 self.assertIsNone(getattr(task, attribute))
 
+    def test_non_finite_loss_stops_before_saving_when_save_freq_not_multiple_of_print_freq(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            train_dir = Path(tmpdir) / "train"
+            train_dir.mkdir()
+            task = self._build_task(
+                train_dir,
+                halt_steps=4,
+                total_steps=10,
+                warmup_steps=0,
+                print_freq=10,
+                save_freq=2,
+                num_batches=4,
+            )
+            # Batch 2 produces NaN loss; save_freq=2 runs before print_freq=10.
+            task.train_loader[1]["collated_input"].fill_(float("nan"))
+
+            with self.assertRaises(NonFiniteTrainingError):
+                task.run_training()
+
+            self.assertFalse((train_dir / "last.pt").exists())
+
+    def test_cpu_ddp_prepare_model_omits_cuda_device_ids(self) -> None:
+        from unittest.mock import patch
+        from fastfib.models.models import _prepare_model
+
+        class _TinyModel(torch.nn.Module):
+            model_ndim = 2
+
+            def __init__(self) -> None:
+                super().__init__()
+                self.weight = torch.nn.Parameter(torch.ones(2, 2))
+
+        captured_kwargs = {}
+
+        def fake_ddp(model, **kwargs):
+            captured_kwargs.update(kwargs)
+            return model
+
+        with patch("fastfib.models.models.DDP", side_effect=fake_ddp):
+            _prepare_model(
+                _TinyModel(),
+                device=torch.device("cpu"),
+                world_size=2,
+                compile=False,
+                channels_last_3d=False,
+            )
+
+        self.assertNotIn("device_ids", captured_kwargs)
+        self.assertNotIn("output_device", captured_kwargs)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,10 +30,11 @@ def get_world_size():
 
 def set_global_seed(seed, rank):
     if seed != -1:
-        torch.manual_seed(seed + rank)
-        torch.cuda.manual_seed_all(seed)
-        np.random.seed(seed)
-        random.seed(seed)
+        rank_seed = seed + rank
+        torch.manual_seed(rank_seed)
+        torch.cuda.manual_seed_all(rank_seed)
+        np.random.seed(rank_seed)
+        random.seed(rank_seed)
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
 

@@ -37,6 +37,8 @@ export function Dialog({
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const lastActiveRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -45,13 +47,17 @@ export function Dialog({
     document.body.style.overflow = "hidden";
 
     const focusTimer = window.setTimeout(() => {
-      panelRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (document.activeElement instanceof Node && panel.contains(document.activeElement)) return;
+      panel.querySelector<HTMLElement>(FOCUSABLE)?.focus();
     }, 0);
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (event.defaultPrevented) return;
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab") return;
@@ -80,7 +86,7 @@ export function Dialog({
       lastActiveRef.current?.focus();
       lastActiveRef.current = null;
     };
-  }, [onClose, open]);
+  }, [open]);
 
   if (!open) return null;
 

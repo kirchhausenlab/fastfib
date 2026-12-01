@@ -19,7 +19,7 @@ const BOOKMARKS_STORAGE_KEY = "fastfib.picker.bookmarks.v1";
 const BOOKMARKS_SYNC_EVENT = "fastfib:picker-bookmarks-updated";
 let lastVisitedPickerPath: string | null = null;
 
-type NavigateResult = { ok: true } | { ok: false; error: string };
+type NavigateResult = { ok: true } | { ok: false; error: string; cancelled?: boolean };
 
 function cacheKey(parts: Record<string, unknown>): string {
   const sorted = Object.fromEntries(Object.entries(parts).sort(([a], [b]) => a.localeCompare(b)));
@@ -135,6 +135,10 @@ export default function ServerDirectoryPicker({
     inFlight: boolean;
     requestedAtMs: number;
   }>({ inFlight: false, requestedAtMs: 0 });
+  const requestGenerationRef = useRef(0);
+  const navigateAbortRef = useRef<AbortController | null>(null);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+  const effectAbortRef = useRef<AbortController | null>(null);
   const bookmarkMenuRef = useRef<HTMLDivElement | null>(null);
 
   const commitBookmarkedDirs = useCallback((updater: (prev: string[]) => string[]) => {
@@ -166,9 +170,19 @@ export default function ServerDirectoryPicker({
 
   useEffect(() => {
     if (!open) {
+      requestGenerationRef.current += 1;
+      navigateAbortRef.current?.abort();
+      navigateAbortRef.current = null;
+      loadMoreAbortRef.current?.abort();
+      loadMoreAbortRef.current = null;
+      effectAbortRef.current?.abort();
+      effectAbortRef.current = null;
+      loadMoreRef.current.inFlight = false;
       setBookmarksOpen(false);
+      setFailedBookmark(null);
       return;
     }
+    setFailedBookmark(null);
     setBookmarkedDirs(readStoredBookmarkedDirs());
   }, [open]);
 
@@ -206,6 +220,8 @@ export default function ServerDirectoryPicker({
   const queryKeyBase = useMemo(() => {
     return cacheKey({ path, sort, order, includeHidden: false, dirsOnly });
   }, [path, sort, order, dirsOnly]);
+  const queryKeyBaseRef = useRef(queryKeyBase);
+  queryKeyBaseRef.current = queryKeyBase;
 
   const resetAndLoadFirstPage = useMemo(() => {
     return () => {
@@ -217,6 +233,7 @@ export default function ServerDirectoryPicker({
 
   const navigateTo = useCallback(
     async (raw: string): Promise<NavigateResult> => {
+      setFailedBookmark(null);
       const target = raw.trim();
       if (!target.startsWith("/")) {
         const message = "Path must be absolute.";
@@ -229,19 +246,37 @@ export default function ServerDirectoryPicker({
         return { ok: false, error: message };
       }
 
+      requestGenerationRef.current += 1;
+      const generation = requestGenerationRef.current;
+      navigateAbortRef.current?.abort();
+      loadMoreAbortRef.current?.abort();
+      loadMoreAbortRef.current = null;
+      effectAbortRef.current?.abort();
+      effectAbortRef.current = null;
+      loadMoreRef.current.inFlight = false;
+
+      const controller = new AbortController();
+      navigateAbortRef.current = controller;
+
       setListState((prev) => ({ ...prev, loading: true, error: null }));
       const page = 1;
 
       try {
-        const data = await fetchFsList({
-          path: target,
-          page,
-          pageSize: FETCH_PAGE_SIZE,
-          sort,
-          order,
-          includeHidden: false,
-          dirsOnly,
-        });
+        const data = await fetchFsList(
+          {
+            path: target,
+            page,
+            pageSize: FETCH_PAGE_SIZE,
+            sort,
+            order,
+            includeHidden: false,
+            dirsOnly,
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted || generation !== requestGenerationRef.current) {
+          return { ok: false, error: "Cancelled", cancelled: true };
+        }
         const canonicalKeyBase = cacheKey({ path: data.path, sort, order, includeHidden: false, dirsOnly });
         const canonicalQueryKey = cacheKey({ base: canonicalKeyBase, page, pageSize: FETCH_PAGE_SIZE });
         listCache.current.set(canonicalQueryKey, { atMs: Date.now(), value: data });
@@ -253,9 +288,16 @@ export default function ServerDirectoryPicker({
         setListState({ loading: false, error: null, data, items: data.items });
         return { ok: true };
       } catch (error) {
+        if (controller.signal.aborted || generation !== requestGenerationRef.current) {
+          return { ok: false, error: "Cancelled", cancelled: true };
+        }
         const message = error instanceof Error ? error.message : "Unknown error";
         setListState((prev) => ({ ...prev, loading: false, error: message }));
         return { ok: false, error: message };
+      } finally {
+        if (navigateAbortRef.current === controller) {
+          navigateAbortRef.current = null;
+        }
       }
     },
     [dirsOnly, order, sort],
@@ -265,7 +307,17 @@ export default function ServerDirectoryPicker({
     if (!open) return;
     if (!queryKeyBase) return;
 
+    requestGenerationRef.current += 1;
+    const generation = requestGenerationRef.current;
+    navigateAbortRef.current?.abort();
+    navigateAbortRef.current = null;
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = null;
+    effectAbortRef.current?.abort();
+    loadMoreRef.current.inFlight = false;
+
     const controller = new AbortController();
+    effectAbortRef.current = controller;
     const page = 1;
     const queryKey = cacheKey({ base: queryKeyBase, page, pageSize: FETCH_PAGE_SIZE });
 
@@ -274,7 +326,10 @@ export default function ServerDirectoryPicker({
     if (cached && now - cached.atMs < cacheTtlMs) {
       loadedPagesRef.current.add(page);
       setListState({ loading: false, error: null, data: cached.value, items: cached.value.items });
-      return () => controller.abort();
+      return () => {
+        controller.abort();
+        if (effectAbortRef.current === controller) effectAbortRef.current = null;
+      };
     }
 
     resetAndLoadFirstPage();
@@ -285,6 +340,7 @@ export default function ServerDirectoryPicker({
           { path, page, pageSize: FETCH_PAGE_SIZE, sort, order, includeHidden: false, dirsOnly },
           controller.signal,
         );
+        if (controller.signal.aborted || generation !== requestGenerationRef.current) return;
         const canonicalKeyBase = cacheKey({ path: data.path, sort, order, includeHidden: false, dirsOnly });
         const canonicalQueryKey = cacheKey({ base: canonicalKeyBase, page, pageSize: FETCH_PAGE_SIZE });
         listCache.current.set(canonicalQueryKey, { atMs: Date.now(), value: data });
@@ -295,12 +351,19 @@ export default function ServerDirectoryPicker({
         loadedPagesRef.current.add(page);
         setListState({ loading: false, error: null, data, items: data.items });
       } catch (error) {
+        if (controller.signal.aborted || generation !== requestGenerationRef.current) return;
         const message = error instanceof Error ? error.message : "Unknown error";
         setListState({ loading: false, error: message, data: null, items: [] });
       }
     })();
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (effectAbortRef.current === controller) effectAbortRef.current = null;
+      loadMoreAbortRef.current?.abort();
+      loadMoreAbortRef.current = null;
+      loadMoreRef.current.inFlight = false;
+    };
   }, [open, path, sort, order, dirsOnly, queryKeyBase, resetAndLoadFirstPage, cacheTtlMs]);
 
   const canLoadMore = useMemo(() => {
@@ -319,6 +382,11 @@ export default function ServerDirectoryPicker({
       const nextPage = Math.floor(listState.items.length / FETCH_PAGE_SIZE) + 1;
       if (loadedPagesRef.current.has(nextPage)) return;
 
+      const expectedKeyBase = queryKeyBase;
+      const generation = requestGenerationRef.current;
+      loadMoreAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadMoreAbortRef.current = controller;
       loadMoreRef.current.inFlight = true;
       loadMoreRef.current.requestedAtMs = Date.now();
 
@@ -330,16 +398,26 @@ export default function ServerDirectoryPicker({
         const data =
           cached && now - cached.atMs < cacheTtlMs
             ? cached.value
-            : await fetchFsList({
-                path,
-                page: nextPage,
-                pageSize: FETCH_PAGE_SIZE,
-                sort,
-                order,
-                includeHidden: false,
-                dirsOnly,
-              });
+            : await fetchFsList(
+                {
+                  path,
+                  page: nextPage,
+                  pageSize: FETCH_PAGE_SIZE,
+                  sort,
+                  order,
+                  includeHidden: false,
+                  dirsOnly,
+                },
+                controller.signal,
+              );
 
+        if (
+          controller.signal.aborted ||
+          generation !== requestGenerationRef.current ||
+          queryKeyBaseRef.current !== expectedKeyBase
+        ) {
+          return;
+        }
         listCache.current.set(queryKey, { atMs: Date.now(), value: data });
         loadedPagesRef.current.add(nextPage);
         setListState((prev) => ({
@@ -349,10 +427,20 @@ export default function ServerDirectoryPicker({
           items: [...prev.items, ...data.items],
         }));
       } catch (error) {
+        if (
+          controller.signal.aborted ||
+          generation !== requestGenerationRef.current ||
+          queryKeyBaseRef.current !== expectedKeyBase
+        ) {
+          return;
+        }
         const message = error instanceof Error ? error.message : "Unknown error";
         setListState((prev) => ({ ...prev, loading: false, error: message }));
       } finally {
-        loadMoreRef.current.inFlight = false;
+        if (loadMoreAbortRef.current === controller) {
+          loadMoreAbortRef.current = null;
+          loadMoreRef.current.inFlight = false;
+        }
       }
     };
   }, [open, path, sort, order, dirsOnly, queryKeyBase, listState.data, listState.items.length, canLoadMore]);
@@ -374,6 +462,7 @@ export default function ServerDirectoryPicker({
     async (bookmarkedPath: string) => {
       // A failure is shown in the listing; the bookmark stays until it is removed by hand.
       const result = await navigateTo(bookmarkedPath);
+      if (!result.ok && result.cancelled) return;
       setBookmarksOpen(false);
       setFailedBookmark(result.ok ? null : bookmarkedPath);
     },
@@ -454,7 +543,11 @@ export default function ServerDirectoryPicker({
                 title={currentPath || ""}
                 placeholder="/path/to/directory"
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setPathInput(currentPath || "/");
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setPathInput(currentPath || "/");
+                  }
                 }}
               />
               <IconButton

@@ -357,6 +357,36 @@ class MuonOptimizerTests(unittest.TestCase):
             self.assertEqual(step, 1)
             self.assertEqual(len(target_optimizer.state), 0)
 
+    def test_heterogeneous_muon_parameter_order_matches_between_single_and_distributed(self) -> None:
+        from fastfib.optim._muon_impl import MuonWithAuxAdam, SingleDeviceMuonWithAuxAdam
+
+        class _HeteroModel(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.a = nn.Linear(4, 8, bias=False)
+                self.b = nn.Conv2d(1, 6, kernel_size=3, bias=False)
+                self.c = nn.Linear(16, 4, bias=False)
+
+        model_a = _HeteroModel()
+        model_b = _HeteroModel()
+        model_b.load_state_dict(model_a.state_dict())
+
+        dist_opt = MuonWithAuxAdam([{"params": list(model_a.parameters()), "use_muon": True}])
+        single_opt = SingleDeviceMuonWithAuxAdam([{"params": list(model_b.parameters()), "use_muon": True}])
+        dist_shapes = [tuple(p.shape) for p in dist_opt.param_groups[0]["params"]]
+        single_shapes = [tuple(p.shape) for p in single_opt.param_groups[0]["params"]]
+        self.assertEqual(dist_shapes, single_shapes)
+
+        # Saving from SingleDeviceMuonWithAuxAdam and loading into MuonWithAuxAdam (and vice versa)
+        # preserves exact momentum_buffer tensor shapes per parameter index.
+        for p in model_b.parameters():
+            p.grad = torch.ones_like(p)
+        single_opt.step()
+        state = single_opt.state_dict()
+        dist_opt.load_state_dict(state)
+        for p in dist_opt.param_groups[0]["params"]:
+            self.assertEqual(dist_opt.state[p]["momentum_buffer"].shape, p.shape)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -72,6 +72,7 @@ function CommitNumberInput({
 }) {
   const [draft, setDraft] = useState(String(value));
   const focusedRef = useRef(false);
+  const cancellingRef = useRef(false);
 
   useEffect(() => {
     if (!focusedRef.current) setDraft(String(value));
@@ -79,9 +80,23 @@ function CommitNumberInput({
 
   const commit = () => {
     focusedRef.current = false;
-    const parsed = Number(draft);
-    if (Number.isFinite(parsed)) onCommit(parsed);
-    setDraft(String(Number.isFinite(parsed) ? clampInt(parsed, min, max) : value));
+    if (cancellingRef.current) {
+      cancellingRef.current = false;
+      setDraft(String(value));
+      return;
+    }
+    const trimmed = draft.trim();
+    if (trimmed === "") {
+      setDraft(String(value));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed)) {
+      onCommit(parsed);
+      setDraft(String(clampInt(parsed, min, max)));
+    } else {
+      setDraft(String(value));
+    }
   };
 
   return (
@@ -94,12 +109,14 @@ function CommitNumberInput({
       aria-label={ariaLabel}
       onFocus={() => {
         focusedRef.current = true;
+        cancellingRef.current = false;
       }}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") {
+          cancellingRef.current = true;
           setDraft(String(value));
           event.currentTarget.blur();
         }
@@ -176,6 +193,8 @@ export default function PreprocessPage() {
   ]);
   const [roundDownShapes, setRoundDownShapes] = useState(false);
   const previewAbortRef = useRef<AbortController | null>(null);
+  const bboxGenerationRef = useRef(0);
+  const bboxStartAbortRef = useRef<AbortController | null>(null);
 
   const [cropOpen, setCropOpen] = useState(false);
   const [maskCvalInput, setMaskCvalInput] = useState("0");
@@ -389,6 +408,9 @@ export default function PreprocessPage() {
 
   const clearBboxAnalysis = useCallback(
     (cancelRunning: boolean) => {
+      bboxGenerationRef.current += 1;
+      bboxStartAbortRef.current?.abort();
+      bboxStartAbortRef.current = null;
       if (cancelRunning && bboxAnalysis.running) {
         requestBboxCancel(bboxAnalysis.jobId);
       }
@@ -398,8 +420,14 @@ export default function PreprocessPage() {
   );
 
   const handleCancelBboxAnalysis = useCallback(async () => {
+    bboxGenerationRef.current += 1;
+    bboxStartAbortRef.current?.abort();
+    bboxStartAbortRef.current = null;
     const jobId = bboxAnalysis.jobId;
-    if (!jobId) return;
+    if (!jobId) {
+      setBboxAnalysis(EMPTY_BBOX_ANALYSIS);
+      return;
+    }
     try {
       await cancelBboxAnalysis(jobId);
       setBboxAnalysis(EMPTY_BBOX_ANALYSIS);
@@ -444,7 +472,12 @@ export default function PreprocessPage() {
     if (!fullWidth || !fullHeight || !fullZ) return;
 
     const cval = parseMaskCval(maskCvalInput, noMask, inputDtype);
-    if (cval === undefined) return;
+    if (cval === undefined) {
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+      setPreview((previous) => (previous.loading ? { ...previous, loading: false } : previous));
+      return;
+    }
 
     previewAbortRef.current?.abort();
     const controller = new AbortController();
@@ -573,8 +606,10 @@ export default function PreprocessPage() {
       return null;
     }
 
-    const interpolateScaleX = interpolate ? Number(interpolateXInput.trim()) : 1;
-    const interpolateScaleY = interpolate ? Number(interpolateYInput.trim()) : 1;
+    const scaleXText = interpolateXInput.trim();
+    const scaleYText = interpolateYInput.trim();
+    const interpolateScaleX = interpolate ? (scaleXText === "" ? Number.NaN : Number(scaleXText)) : 1;
+    const interpolateScaleY = interpolate ? (scaleYText === "" ? Number.NaN : Number(scaleYText)) : 1;
     if (
       !Number.isFinite(interpolateScaleX) ||
       !Number.isFinite(interpolateScaleY) ||
@@ -597,8 +632,10 @@ export default function PreprocessPage() {
       return null;
     }
     // The window quantiles are shown, and used, only when a window stretches the data.
-    const lowerQuantile = Number((usesWindow ? lowerQuantileInput : DEFAULT_LOWER_QUANTILE).trim());
-    const upperQuantile = Number((usesWindow ? upperQuantileInput : DEFAULT_UPPER_QUANTILE).trim());
+    const lowerText = (usesWindow ? lowerQuantileInput : DEFAULT_LOWER_QUANTILE).trim();
+    const upperText = (usesWindow ? upperQuantileInput : DEFAULT_UPPER_QUANTILE).trim();
+    const lowerQuantile = lowerText === "" ? Number.NaN : Number(lowerText);
+    const upperQuantile = upperText === "" ? Number.NaN : Number(upperText);
     if (!(
       Number.isFinite(lowerQuantile) &&
       Number.isFinite(upperQuantile) &&
@@ -637,7 +674,9 @@ export default function PreprocessPage() {
   const clearDatasets = () => {
     setDatasets((current) => current.map((item) => ({ ...item, path: null })));
     setPickerOpenForId(null);
+    setSaveTargets({});
     resetValidation();
+    setSaveRoiError(null);
   };
 
   const runValidation = async () => {
@@ -647,6 +686,8 @@ export default function PreprocessPage() {
       return;
     }
 
+    setSaveTargets({});
+    setSaveRoiError(null);
     const paths = datasets.flatMap((dataset) => {
       const path = dataset.path?.trim();
       return path ? [path] : [];
@@ -672,6 +713,7 @@ export default function PreprocessPage() {
     clearBboxAnalysis(true);
     setCropOpen(false);
     setPreview({ loading: false, error: null, data: null });
+    setSaveTargets({});
     resetValidation();
     setSaveRoiError(null);
   };
@@ -771,7 +813,11 @@ export default function PreprocessPage() {
                       disabled={metadataBboxChoice === "accepted" || noMask}
                       onChange={(event) => {
                         setMaskCvalInput(event.target.value);
-                        if (bboxAnalysis.status?.source !== "metadata" && (bboxAnalysis.jobId || bboxAnalysis.status)) {
+                        setSaveRoiError(null);
+                        if (
+                          bboxAnalysis.status?.source !== "metadata" &&
+                          (bboxAnalysis.running || bboxAnalysis.jobId || bboxAnalysis.status)
+                        ) {
                           clearBboxAnalysis(true);
                         }
                       }}
@@ -789,7 +835,11 @@ export default function PreprocessPage() {
                       checked={noMask}
                       onChange={(event) => {
                         setNoMask(event.target.checked);
-                        if (bboxAnalysis.status?.source !== "metadata" && (bboxAnalysis.jobId || bboxAnalysis.status)) {
+                        setSaveRoiError(null);
+                        if (
+                          bboxAnalysis.status?.source !== "metadata" &&
+                          (bboxAnalysis.running || bboxAnalysis.jobId || bboxAnalysis.status)
+                        ) {
                           clearBboxAnalysis(true);
                         }
                       }}
@@ -810,13 +860,32 @@ export default function PreprocessPage() {
                           const cval = maskCval;
                           if (cval === undefined) return;
 
+                          bboxGenerationRef.current += 1;
+                          const generation = bboxGenerationRef.current;
+                          bboxStartAbortRef.current?.abort();
+                          const controller = new AbortController();
+                          bboxStartAbortRef.current = controller;
+
                           setBboxAnalysis({ ...EMPTY_BBOX_ANALYSIS, running: true });
                           try {
-                            const { jobId } = await startBboxAnalysis(primaryPreviewDir, { cval, roundDownShapes });
+                            const { jobId } = await startBboxAnalysis(primaryPreviewDir, {
+                              cval,
+                              roundDownShapes,
+                              signal: controller.signal,
+                            });
+                            if (controller.signal.aborted || generation !== bboxGenerationRef.current) {
+                              void cancelBboxAnalysis(jobId).catch(() => undefined);
+                              return;
+                            }
                             setBboxAnalysis({ ...EMPTY_BBOX_ANALYSIS, jobId, running: true });
                           } catch (error) {
+                            if (controller.signal.aborted || generation !== bboxGenerationRef.current) return;
                             const message = error instanceof Error ? error.message : "Unknown error";
                             setBboxAnalysis({ ...EMPTY_BBOX_ANALYSIS, error: message });
+                          } finally {
+                            if (bboxStartAbortRef.current === controller) {
+                              bboxStartAbortRef.current = null;
+                            }
                           }
                         }}
                       >
@@ -888,6 +957,7 @@ export default function PreprocessPage() {
                         };
                         setMaskCvalInput(String(fibicsCapability.cval));
                         setNoMask(false);
+                        setSaveRoiError(null);
                         setMetadataBboxChoice("accepted");
                         setBboxAnalysis({ jobId: "metadata", running: false, status, error: null });
                       }}
@@ -956,7 +1026,10 @@ export default function PreprocessPage() {
                   bboxUnion={rangeUnion}
                   bboxOutlinesVisible={bboxOutlinesVisible}
                   onToggleBboxOutlines={() => setBboxOutlinesVisible((previous) => !previous)}
-                  onCropChange={setCrop}
+                  onCropChange={(next) => {
+                    setCrop(next);
+                    setSaveRoiError(null);
+                  }}
                   onViewChange={setViewBounds}
                 />
                 {preview.loading ? <div className={styles.loadingOverlay}>Loading preview…</div> : null}
@@ -973,7 +1046,10 @@ export default function PreprocessPage() {
                       start={zCrop.z0}
                       end={zCrop.z1}
                       markers={bboxDerived?.transitions}
-                      onChange={(next) => setZCrop({ z0: next.start, z1: next.end })}
+                      onChange={(next) => {
+                        setZCrop({ z0: next.start, z1: next.end });
+                        setSaveRoiError(null);
+                      }}
                     />
 
                     <div className={styles.separator} aria-hidden="true" />
@@ -994,7 +1070,10 @@ export default function PreprocessPage() {
                                   const x1 = clampInt(rangeUnion.x1, x0 + 16, fullWidth);
                                   const y0 = clampInt(rangeUnion.y0, 0, fullHeight - 16);
                                   const y1 = clampInt(rangeUnion.y1, y0 + 16, fullHeight);
-                                  if (x0 < x1 && y0 < y1) setCrop({ x0, x1, y0, y1 });
+                                  if (x0 < x1 && y0 < y1) {
+                                    setCrop({ x0, x1, y0, y1 });
+                                    setSaveRoiError(null);
+                                  }
                                 }}
                               >
                                 <span className={styles.swatch} aria-hidden="true" />
@@ -1012,7 +1091,10 @@ export default function PreprocessPage() {
                                   const x1 = clampInt(rangeIntersection.x1, x0 + 16, fullWidth);
                                   const y0 = clampInt(rangeIntersection.y0, 0, fullHeight - 16);
                                   const y1 = clampInt(rangeIntersection.y1, y0 + 16, fullHeight);
-                                  if (x0 < x1 && y0 < y1) setCrop({ x0, x1, y0, y1 });
+                                  if (x0 < x1 && y0 < y1) {
+                                    setCrop({ x0, x1, y0, y1 });
+                                    setSaveRoiError(null);
+                                  }
                                 }}
                               >
                                 <span className={styles.swatch} aria-hidden="true" />
@@ -1032,7 +1114,10 @@ export default function PreprocessPage() {
                         minRange={16}
                         start={crop.x0}
                         end={crop.x1}
-                        onChange={(next) => setCrop((previous) => ({ ...previous, x0: next.start, x1: next.end }))}
+                        onChange={(next) => {
+                          setCrop((previous) => ({ ...previous, x0: next.start, x1: next.end }));
+                          setSaveRoiError(null);
+                        }}
                       />
                       <BoundsRangeRow
                         axis="Y"
@@ -1040,7 +1125,10 @@ export default function PreprocessPage() {
                         minRange={16}
                         start={crop.y0}
                         end={crop.y1}
-                        onChange={(next) => setCrop((previous) => ({ ...previous, y0: next.start, y1: next.end }))}
+                        onChange={(next) => {
+                          setCrop((previous) => ({ ...previous, y0: next.start, y1: next.end }));
+                          setSaveRoiError(null);
+                        }}
                       />
                     </div>
                     <div className={styles.roiShape}>
@@ -1063,14 +1151,20 @@ export default function PreprocessPage() {
                         explanation="Invert pixel brightness in the saved TIFFs."
                         checked={invertLut}
                         disabled={saveRoiBusy}
-                        onChange={(event) => setInvertLut(event.target.checked)}
+                        onChange={(event) => {
+                          setInvertLut(event.target.checked);
+                          setSaveRoiError(null);
+                        }}
                       />
                       <Checkbox
                         label="Copy metadata (risky)"
                         explanation="Copy source TIFF metadata even though some fields may no longer match the cropped output."
                         checked={copyMetadataRisky}
                         disabled={saveRoiBusy}
-                        onChange={(event) => setCopyMetadataRisky(event.target.checked)}
+                        onChange={(event) => {
+                          setCopyMetadataRisky(event.target.checked);
+                          setSaveRoiError(null);
+                        }}
                       />
                       <div className={styles.paddingOption}>
                         <Checkbox
@@ -1078,7 +1172,10 @@ export default function PreprocessPage() {
                           explanation="Add this many voxels around each side of the selected X/Y ROI."
                           checked={addPadding}
                           disabled={saveRoiBusy}
-                          onChange={(event) => setAddPadding(event.target.checked)}
+                          onChange={(event) => {
+                            setAddPadding(event.target.checked);
+                            setSaveRoiError(null);
+                          }}
                         />
                         <NumberInput
                           aria-label="Padding"
@@ -1091,11 +1188,13 @@ export default function PreprocessPage() {
                             const next = event.target.value;
                             if (next.trim() === "") {
                               setAddedPaddingInput("0");
+                              setSaveRoiError(null);
                               return;
                             }
                             const asInt = Number.parseInt(next, 10);
                             if (!Number.isFinite(asInt) || asInt < 0) return;
                             setAddedPaddingInput(String(asInt));
+                            setSaveRoiError(null);
                           }}
                         />
                         <span className={styles.paddingUnit}>voxels</span>
@@ -1106,7 +1205,10 @@ export default function PreprocessPage() {
                       <SegmentedControl
                         value={String(outputBits) as "8" | "16"}
                         label="Bit depth of the saved data"
-                        onChange={(value) => setOutputBits(Number(value) as OutputBits)}
+                        onChange={(value) => {
+                          setOutputBits(Number(value) as OutputBits);
+                          setSaveRoiError(null);
+                        }}
                         options={bitDepthChoices(inputDtype).options.map((option) => ({
                           ...option,
                           disabled: saveRoiBusy,
@@ -1127,7 +1229,10 @@ export default function PreprocessPage() {
                               step="any"
                               value={lowerQuantileInput}
                               disabled={saveRoiBusy}
-                              onChange={(event) => setLowerQuantileInput(event.target.value)}
+                              onChange={(event) => {
+                                setLowerQuantileInput(event.target.value);
+                                setSaveRoiError(null);
+                              }}
                             />
                           </Field>
                           <Field
@@ -1143,7 +1248,10 @@ export default function PreprocessPage() {
                               step="any"
                               value={upperQuantileInput}
                               disabled={saveRoiBusy}
-                              onChange={(event) => setUpperQuantileInput(event.target.value)}
+                              onChange={(event) => {
+                                setUpperQuantileInput(event.target.value);
+                                setSaveRoiError(null);
+                              }}
                             />
                           </Field>
                         </>
@@ -1159,7 +1267,10 @@ export default function PreprocessPage() {
                         explanation="Off: save planes at their cropped size, ignoring the X and Y scale factors."
                         checked={interpolate}
                         disabled={saveRoiBusy}
-                        onChange={(event) => setInterpolate(event.target.checked)}
+                        onChange={(event) => {
+                          setInterpolate(event.target.checked);
+                          setSaveRoiError(null);
+                        }}
                       />
                       <Field
                         inline
@@ -1174,7 +1285,10 @@ export default function PreprocessPage() {
                           step={1}
                           value={interpolateXInput}
                           disabled={saveRoiBusy || !interpolate}
-                          onChange={(event) => setInterpolateXInput(event.target.value)}
+                          onChange={(event) => {
+                            setInterpolateXInput(event.target.value);
+                            setSaveRoiError(null);
+                          }}
                         />
                       </Field>
                       <Field
@@ -1190,7 +1304,10 @@ export default function PreprocessPage() {
                           step={1}
                           value={interpolateYInput}
                           disabled={saveRoiBusy || !interpolate}
-                          onChange={(event) => setInterpolateYInput(event.target.value)}
+                          onChange={(event) => {
+                            setInterpolateYInput(event.target.value);
+                            setSaveRoiError(null);
+                          }}
                         />
                       </Field>
                     </div>
@@ -1214,7 +1331,10 @@ export default function PreprocessPage() {
                           value: saveTargets[key] ?? "",
                           label: `${sourcePath} output folder`,
                           disabled: saveRoiBusy,
-                          onChange: (value: string) => setSaveTargets((prev) => ({ ...prev, [key]: value })),
+                          onChange: (value: string) => {
+                            setSaveTargets((prev) => ({ ...prev, [key]: value }));
+                            setSaveRoiError(null);
+                          },
                         };
                       })}
                     />
@@ -1303,6 +1423,7 @@ export default function PreprocessPage() {
         onClose={() => setSaveDirPickerOpen(false)}
         onSelect={(path) => {
           setSaveDir(path);
+          setSaveRoiError(null);
           setSaveDirPickerOpen(false);
         }}
       />

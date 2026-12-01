@@ -495,4 +495,80 @@ describe("Neuroglancer conversion workflow", () => {
     );
     expect(api.fetchDatasets).toHaveBeenCalledTimes(2);
   });
+
+  it("handles symlinked layers, post-validation boxes, decimal/empty number edits, queued banner clearing, and config retry", async () => {
+    // First test Retry when initial config load fails.
+    api.fetchConfig.mockRejectedValueOnce(new Error("Temporary config failure")).mockResolvedValueOnce({
+      libraryRoot: "/data/library",
+      defaults: {
+        chunk_shape_zyx: [16, 256, 256],
+        shard_shape_zyx: [128, 1024, 1024],
+        compressor: "zstd",
+        compressor_level: 1,
+        verify_samples: 8,
+      },
+    });
+    // Picker returns symlink path, backend returns canonical path.
+    picker.paths = ["/data/symlink_raw"];
+    api.validate.mockResolvedValue({
+      ...validationResponse,
+      layers: [
+        {
+          name: "raw",
+          kind: "image",
+          sourceDir: "/real/canonical_raw",
+          tifCount: 2,
+          dtype: "uint8",
+          xyzShape: [8, 8, 2],
+          xyzOffset: [0, 0, 0],
+        },
+      ],
+      boxes: [],
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/neuroglancer"]}>
+        <NeuroglancerPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Temporary config failure/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText(/Temporary config failure/)).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("radio", { name: "Convert" }));
+    await user.click(screen.getByRole("button", { name: "Choose" }));
+    await user.click(screen.getByRole("button", { name: "Select test directory" }));
+
+    // M20: clearing the last digit and typing a leading decimal works in Voxel X.
+    const voxelX = screen.getByRole("spinbutton", { name: /^Voxel X/ });
+    await user.clear(voxelX);
+    expect(voxelX).toHaveValue(null);
+    expect(screen.getByRole("alert")).toHaveTextContent("Voxel size values must all be finite and greater than zero.");
+    await user.type(voxelX, ".5");
+    expect(voxelX).toHaveValue(0.5);
+
+    await user.click(screen.getByRole("button", { name: "Validate" }));
+    expect(await screen.findByText("Conversion validation")).toBeInTheDocument();
+    // M18: symlinked layer matches canonical validation and shows Valid (not Invalid).
+    expect(screen.queryByText("Invalid")).not.toBeInTheDocument();
+
+    // M18: adding a valid box after validation shows Valid, and exceeding extent shows Invalid.
+    await user.click(screen.getByRole("button", { name: "Add box" }));
+    expect(screen.queryByText("Invalid")).not.toBeInTheDocument();
+    const sizeX = screen.getByRole("spinbutton", { name: /^Size X/ });
+    await user.clear(sizeX);
+    await user.type(sizeX, "99");
+    expect(screen.getByText("Invalid")).toBeInTheDocument();
+    await user.clear(sizeX);
+    await user.type(sizeX, "4");
+    expect(screen.queryByText("Invalid")).not.toBeInTheDocument();
+
+    // M23: queued message clears on subsequent edits.
+    await user.click(screen.getByRole("button", { name: "Convert" }));
+    expect(await screen.findByText("Neuroglancer job queued.")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Include TIFFs" }));
+    expect(screen.queryByText("Neuroglancer job queued.")).not.toBeInTheDocument();
+  });
 });

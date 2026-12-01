@@ -256,3 +256,40 @@ it("offers each set's type, all 8-bit or all 16-bit when the sets differ", () =>
   expect(savedBitChoices([16, 16]).options.map((option) => option.value)).toEqual(["8", "keep"]);
   expect(savedBitChoices([8]).intro).toBe("Your data is 8-bit.");
 });
+
+it("rejects empty lower quantile on 16-bit data and clears queued message on output-name edit", async () => {
+  const user = userEvent.setup();
+  api.validate.mockResolvedValue({
+    valid: true,
+    reasons: [],
+    pairs: [
+      {
+        index: 0,
+        valid: true,
+        reasons: [],
+        primary: { path: "/data/InLens", dtype: "uint16" },
+        secondary: null,
+      },
+    ],
+  });
+  api.start.mockResolvedValue(["align-1"]);
+  picker.selection = "/data/InLens";
+  render(<AlignPage />);
+  await validate(user);
+  await screen.findByRole("button", { name: "Align" });
+
+  const lower = screen.getByLabelText("Lower quantile");
+  await user.clear(lower);
+  await user.click(screen.getByRole("button", { name: "Align" }));
+  expect(await screen.findByText(/Lower and upper quantile must satisfy/)).toBeInTheDocument();
+  expect(api.start).not.toHaveBeenCalled();
+
+  await user.type(lower, "0.0001");
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "GPU 0" })).toBeChecked());
+  await user.click(screen.getByRole("button", { name: "Align" }));
+  expect(await screen.findByText("Align job queued.")).toBeInTheDocument();
+
+  const outputName = screen.getByRole("textbox", { name: "Set 1 primary detector output folder" });
+  await user.type(outputName, "_2");
+  expect(screen.queryByText("Align job queued.")).not.toBeInTheDocument();
+});

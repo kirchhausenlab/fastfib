@@ -83,6 +83,12 @@ def install_access_token(app: FastAPI) -> None:
         token = configured_token()
         if token is None or request.url.path in _OPEN_PATHS:
             return await call_next(request)
+        if (
+            request.method == "OPTIONS"
+            and request.url.path.startswith("/api/neuroglancer/serve/")
+            and (os.environ.get("FASTFIB_NEUROGLANCER_CORS_ORIGIN") or "").strip()
+        ):
+            return await call_next(request)
 
         if _matches(request.query_params.get("token"), token):
             response = RedirectResponse(_url_without_token(request), status_code=303)

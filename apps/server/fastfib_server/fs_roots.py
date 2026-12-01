@@ -65,6 +65,23 @@ def root_of(path: Path, roots: Sequence[Path]) -> Path | None:
     return next((root for root in roots if path.is_relative_to(root)), None)
 
 
+def filter_paths_within_roots(paths: Sequence[Path], roots: Sequence[Path] | None) -> list[Path]:
+    """Keep only paths whose resolved target lies within ``roots`` (skips escaping symlinks)."""
+    if roots is None:
+        return list(paths)
+    kept: list[Path] = []
+    for path in paths:
+        if path.is_symlink():
+            try:
+                target = Path(os.path.realpath(path))
+            except OSError:
+                continue
+            if root_of(target, roots) is None:
+                continue
+        kept.append(path)
+    return kept
+
+
 class PathRejected(HTTPException):
     """A requested path that :func:`require_path` refused; ``detail`` says why."""
 

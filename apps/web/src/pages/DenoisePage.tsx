@@ -104,8 +104,9 @@ function parsePositiveInteger(
   setRunError: (value: string) => void,
   minimum = 1,
 ): number | null {
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isInteger(parsed) || parsed < minimum) {
+  const trimmed = value.trim();
+  const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < minimum) {
     setRunError(minimum > 1 ? `${label} must be at least ${minimum}.` : `${label} must be a positive integer.`);
     return null;
   }
@@ -177,6 +178,8 @@ export default function DenoisePage() {
   // The Advanced defaults of 2D and of 3D, from the server's Denoise templates.
   const [presets, setPresets] = useState<Record<DenoiseDimension, AdvancedPreset> | null>(null);
   const [presetsError, setPresetsError] = useState<string | null>(null);
+  const [presetsAttempt, setPresetsAttempt] = useState(0);
+  const [bundledModelsAttempt, setBundledModelsAttempt] = useState(0);
   const [baseFinetuneBatchSize, setBaseFinetuneBatchSize] = useState("");
   const [baseFinetuneIterations, setBaseFinetuneIterations] = useState("");
   const [deblurFinetuneBatchSize, setDeblurFinetuneBatchSize] = useState("");
@@ -272,8 +275,10 @@ export default function DenoisePage() {
   useEffect(() => {
     const controller = new AbortController();
     const options = { signal: controller.signal };
+    setPresetsError(null);
     Promise.all([getDenoiseDefaults("2d", options), getDenoiseDefaults("3d", options)])
       .then(([two, three]) => {
+        if (controller.signal.aborted) return;
         const loaded = { "2d": presetFromDefaults(two), "3d": presetFromDefaults(three) };
         setPresets(loaded);
         setPresetsError(null);
@@ -287,13 +292,17 @@ export default function DenoisePage() {
         setPresetsError(error instanceof Error ? error.message : "Unknown error");
       });
     return () => controller.abort();
-  }, []);
+  }, [presetsAttempt]);
 
   // The bundled models, read once.
   useEffect(() => {
     const controller = new AbortController();
+    setBundledModels({ loading: true, error: null, data: null });
     listBundledDenoiseModels({ signal: controller.signal })
-      .then((data) => setBundledModels({ loading: false, error: null, data }))
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setBundledModels({ loading: false, error: null, data });
+      })
       .catch((error) => {
         if (controller.signal.aborted) return;
         setBundledModels({
@@ -303,7 +312,7 @@ export default function DenoisePage() {
         });
       });
     return () => controller.abort();
-  }, []);
+  }, [bundledModelsAttempt]);
 
   // Deblur starts off for every model, its strength at the model's sigma_max. Applied only when the
   // model changes, not while a custom checkpoint is being read or when switching back to the same model.
@@ -386,6 +395,7 @@ export default function DenoisePage() {
     setInferenceBatchSize(advancedDefaults.inferenceBatch);
     setLowerQuantile(advancedDefaults.lowerQuantile);
     setUpperQuantile(advancedDefaults.upperQuantile);
+    setRunError(null);
   };
 
   const clearPair = (pairId: string) => {
@@ -581,6 +591,17 @@ export default function DenoisePage() {
         />
       ) : null}
 
+      {presetsError ? (
+        <Alert tone="danger" role="alert">
+          <div className={workflowStyles.alertWithAction}>
+            <span>The default settings could not be loaded: {presetsError}</span>
+            <Button variant="secondary" size="compact" onClick={() => setPresetsAttempt((n) => n + 1)}>
+              Retry
+            </Button>
+          </div>
+        </Alert>
+      ) : null}
+
       {validation.error ? (
         <Alert tone="danger" role="alert">
           {validation.error}
@@ -676,7 +697,10 @@ export default function DenoisePage() {
                     <SegmentedControl
                       value={dimension}
                       label="Model dimensionality"
-                      onChange={setDimension}
+                      onChange={(next) => {
+                        setDimension(next);
+                        setRunError(null);
+                      }}
                       options={[
                         {
                           value: "2d",
@@ -699,7 +723,10 @@ export default function DenoisePage() {
                     <SegmentedControl
                       value={bundledName}
                       label="Pretrained model"
-                      onChange={setBundledName}
+                      onChange={(next) => {
+                        setBundledName(next);
+                        setRunError(null);
+                      }}
                       options={(bundledNames.length ? bundledNames : [bundledName]).map((name) => ({
                         value: name,
                         label: name,
@@ -710,7 +737,10 @@ export default function DenoisePage() {
                     <SegmentedControl
                       value={direction}
                       label="Detector direction"
-                      onChange={setDirection}
+                      onChange={(next) => {
+                        setDirection(next);
+                        setRunError(null);
+                      }}
                       options={(["se-bse", "bse-se"] as const).map((value) => {
                         const label = value === "se-bse" ? "SE → BSE" : "BSE → SE";
                         const available = directionAvailable(value);
@@ -734,6 +764,11 @@ export default function DenoisePage() {
                         {bundledProblem}
                       </span>
                     ) : null}
+                    {bundledModels.error ? (
+                      <Button variant="secondary" size="compact" onClick={() => setBundledModelsAttempt((n) => n + 1)}>
+                        Retry
+                      </Button>
+                    ) : null}
                   </>
                 )}
               </div>
@@ -743,7 +778,10 @@ export default function DenoisePage() {
                 <SegmentedControl
                   value={effectiveFinetune ? "finetune" : "inference"}
                   label="Routine"
-                  onChange={(next: "finetune" | "inference") => setFinetune(next === "finetune")}
+                  onChange={(next: "finetune" | "inference") => {
+                    setFinetune(next === "finetune");
+                    setRunError(null);
+                  }}
                   options={[
                     {
                       value: "finetune",
@@ -769,7 +807,10 @@ export default function DenoisePage() {
                   explanation="Sharpen the denoised result with the deblur model."
                   checked={effectiveDeblur}
                   disabled={runBusy || !canDeblur}
-                  onChange={(event) => setDeblur(event.target.checked)}
+                  onChange={(event) => {
+                    setDeblur(event.target.checked);
+                    setRunError(null);
+                  }}
                 />
                 {sigmaMax ? <span className={workflowStyles.axisLabel}>Strength (px)</span> : null}
                 {(sigmaMax ?? []).map((limit, idx) => {
@@ -789,9 +830,10 @@ export default function DenoisePage() {
                         step="any"
                         value={deblurStrength[idx] ?? ""}
                         disabled={runBusy || !effectiveDeblur}
-                        onChange={(event) =>
-                          setDeblurStrength(deblurStrength.map((value, i) => (i === idx ? event.target.value : value)))
-                        }
+                        onChange={(event) => {
+                          setDeblurStrength(deblurStrength.map((value, i) => (i === idx ? event.target.value : value)));
+                          setRunError(null);
+                        }}
                       />
                     </Field>
                   );
@@ -802,7 +844,10 @@ export default function DenoisePage() {
               <GpuSelection
                 status={gpus.status}
                 value={gpus.value}
-                onChange={gpus.setValue}
+                onChange={(value) => {
+                  gpus.setValue(value);
+                  setRunError(null);
+                }}
                 onRetry={() => void gpus.refresh()}
                 disabled={runBusy}
                 jobLabel="denoise job"
@@ -823,12 +868,14 @@ export default function DenoisePage() {
                     value: outputNames[idx] ?? "",
                     label: `Set ${idx + 1} output folder`,
                     disabled: runBusy,
-                    onChange: (value: string) =>
+                    onChange: (value: string) => {
                       setOutputNames((prev) => {
                         const next = [...prev];
                         next[idx] = value;
                         return next;
-                      }),
+                      });
+                      setRunError(null);
+                    },
                   })),
                 ]}
               />
@@ -840,12 +887,18 @@ export default function DenoisePage() {
                   explanation="Lossless compression (deflate): the same pixels in smaller files, slower to write and read. 16-bit data compresses poorly: its fractional part is mostly noise."
                   checked={compress}
                   disabled={runBusy}
-                  onChange={(event) => setCompress(event.target.checked)}
+                  onChange={(event) => {
+                    setCompress(event.target.checked);
+                    setRunError(null);
+                  }}
                 />
                 <SegmentedControl
                   value={outputBits}
                   label="Bit depth of the saved data"
-                  onChange={setOutputBits}
+                  onChange={(next) => {
+                    setOutputBits(next);
+                    setRunError(null);
+                  }}
                   options={[
                     {
                       value: "8",
@@ -877,7 +930,10 @@ export default function DenoisePage() {
                         explanation="Compile model operations for faster repeated execution; startup may take longer."
                         checked={useCompile}
                         disabled={runBusy}
-                        onChange={(event) => setUseCompile(event.target.checked)}
+                        onChange={(event) => {
+                          setUseCompile(event.target.checked);
+                          setRunError(null);
+                        }}
                       />
                       <Field
                         label="Base batch"
@@ -887,7 +943,10 @@ export default function DenoisePage() {
                           min={1}
                           value={baseFinetuneBatchSize}
                           disabled={finetuneOptionsDisabled}
-                          onChange={(event) => setBaseFinetuneBatchSize(event.target.value)}
+                          onChange={(event) => {
+                            setBaseFinetuneBatchSize(event.target.value);
+                            setRunError(null);
+                          }}
                         />
                       </Field>
                       <Field
@@ -898,7 +957,10 @@ export default function DenoisePage() {
                           min={MIN_ITERATIONS}
                           value={baseFinetuneIterations}
                           disabled={finetuneOptionsDisabled}
-                          onChange={(event) => setBaseFinetuneIterations(event.target.value)}
+                          onChange={(event) => {
+                            setBaseFinetuneIterations(event.target.value);
+                            setRunError(null);
+                          }}
                         />
                       </Field>
                       <Field
@@ -909,7 +971,10 @@ export default function DenoisePage() {
                           min={1}
                           value={deblurFinetuneBatchSize}
                           disabled={finetuneOptionsDisabled || !effectiveDeblur}
-                          onChange={(event) => setDeblurFinetuneBatchSize(event.target.value)}
+                          onChange={(event) => {
+                            setDeblurFinetuneBatchSize(event.target.value);
+                            setRunError(null);
+                          }}
                         />
                       </Field>
                       <Field
@@ -920,7 +985,10 @@ export default function DenoisePage() {
                           min={MIN_ITERATIONS}
                           value={deblurFinetuneIterations}
                           disabled={finetuneOptionsDisabled || !effectiveDeblur}
-                          onChange={(event) => setDeblurFinetuneIterations(event.target.value)}
+                          onChange={(event) => {
+                            setDeblurFinetuneIterations(event.target.value);
+                            setRunError(null);
+                          }}
                         />
                       </Field>
                       <Field
@@ -931,7 +999,10 @@ export default function DenoisePage() {
                           min={1}
                           value={inferenceBatchSize}
                           disabled={runBusy}
-                          onChange={(event) => setInferenceBatchSize(event.target.value)}
+                          onChange={(event) => {
+                            setInferenceBatchSize(event.target.value);
+                            setRunError(null);
+                          }}
                         />
                       </Field>
                     </div>
@@ -949,7 +1020,10 @@ export default function DenoisePage() {
                           step="any"
                           value={lowerQuantile}
                           disabled={runBusy}
-                          onChange={(event) => setLowerQuantile(event.target.value)}
+                          onChange={(event) => {
+                            setLowerQuantile(event.target.value);
+                            setRunError(null);
+                          }}
                         />
                       </Field>
                       <Field
@@ -962,7 +1036,10 @@ export default function DenoisePage() {
                           step="any"
                           value={upperQuantile}
                           disabled={runBusy}
-                          onChange={(event) => setUpperQuantile(event.target.value)}
+                          onChange={(event) => {
+                            setUpperQuantile(event.target.value);
+                            setRunError(null);
+                          }}
                         />
                       </Field>
                     </div>
@@ -975,7 +1052,10 @@ export default function DenoisePage() {
                         explanation="Once every output is written, delete the data prepared for this run (fastfib/<first output>/denoise/dataset); it is not used again and takes much disk space."
                         checked={deleteDataset}
                         disabled={runBusy}
-                        onChange={(event) => setDeleteDataset(event.target.checked)}
+                        onChange={(event) => {
+                          setDeleteDataset(event.target.checked);
+                          setRunError(null);
+                        }}
                       />
                     </div>
                   </section>
@@ -1037,6 +1117,7 @@ export default function DenoisePage() {
         onClose={() => setSaveDirPickerOpen(false)}
         onSelect={(path) => {
           setSaveDir(path);
+          setRunError(null);
           setSaveDirPickerOpen(false);
         }}
       />

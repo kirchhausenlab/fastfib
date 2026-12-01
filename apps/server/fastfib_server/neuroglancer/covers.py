@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--library-root", default=os.environ.get("FASTFIB_NEUROGLANCER_ROOT"))
     args = parser.parse_args(argv)
 
-    root = Path(args.library_root).expanduser().resolve() if args.library_root else default_library_root()
+    root = (Path(args.library_root).expanduser() if args.library_root else default_library_root()).resolve()
     ready, unreadable = read_dataset_manifests(root)
     manifests = {manifest["slug"]: manifest for manifest in ready}
     for entry in unreadable:

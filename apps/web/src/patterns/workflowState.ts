@@ -111,7 +111,14 @@ export function useQueuedSubmit<P extends { overwrite: boolean }, C, R = void>(
   queuedMessage: (result: R) => string,
 ) {
   const jobs = useJobs();
+  const jobsRef = useRef(jobs);
+  jobsRef.current = jobs;
+  const startRef = useRef(start);
+  startRef.current = start;
+  const queuedMessageRef = useRef(queuedMessage);
+  queuedMessageRef.current = queuedMessage;
   const pendingRef = useRef<P | null>(null);
+  const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setErrorState] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -121,32 +128,37 @@ export function useQueuedSubmit<P extends { overwrite: boolean }, C, R = void>(
     setMessage(null);
   }, []);
 
-  const submit = async (payload: P) => {
-    pendingRef.current = payload;
-    setError(null);
-    setBusy(true);
-    try {
-      const result = await start(payload);
-      setConflicts(null);
-      setMessage(queuedMessage(result));
-      void jobs.refresh();
-    } catch (failure) {
-      if (failure instanceof ConflictsError) {
-        setConflicts(failure.conflicts as C[]);
-      } else {
+  const submit = useCallback(
+    async (payload: P) => {
+      pendingRef.current = payload;
+      setError(null);
+      busyRef.current = true;
+      setBusy(true);
+      try {
+        const result = await startRef.current(payload);
         setConflicts(null);
-        setErrorState(failure instanceof Error ? failure.message : "Unknown error");
+        setMessage(queuedMessageRef.current(result));
+        void jobsRef.current.refresh();
+      } catch (failure) {
+        if (failure instanceof ConflictsError) {
+          setConflicts(failure.conflicts as C[]);
+        } else {
+          setConflicts(null);
+          setErrorState(failure instanceof Error ? failure.message : "Unknown error");
+        }
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
       }
-    } finally {
-      setBusy(false);
-    }
-  };
-  const confirmOverwrite = () => {
+    },
+    [setError],
+  );
+  const confirmOverwrite = useCallback(() => {
     const pending = pendingRef.current;
     if (pending) void submit({ ...pending, overwrite: true });
-  };
-  const cancelOverwrite = () => {
-    if (!busy) setConflicts(null);
-  };
+  }, [submit]);
+  const cancelOverwrite = useCallback(() => {
+    if (!busyRef.current) setConflicts(null);
+  }, []);
   return { busy, error, setError, message, conflicts, submit, confirmOverwrite, cancelOverwrite };
 }

@@ -245,6 +245,106 @@ class OutputEncodingTests(unittest.TestCase):
         self.assertEqual(volume.shape, (2, 4, 4))
         self.assertEqual(stats[0], stats[1])
 
+    def test_train_and_val_mask_exclude_masked_target_pixels(self) -> None:
+        for split, expect_target_masked in (("train", False), ("val", False), ("test", True)):
+            with self.subTest(split=split):
+                transform = DataTransform(
+                    global_stats=[{"mean": [0.0, 0.0], "std": [1.0, 1.0]}],
+                    patch_shape=[1, 2, 2],
+                    model_ndim=2,
+                    split=split,
+                    mixed_precision=False,
+                    detector_order=[0, 1],
+                )
+                volume = np.array(
+                    [
+                        [[[10, 20], [30, 40]]],
+                        [[[255, 20], [30, 40]]],
+                    ],
+                    dtype=np.uint8,
+                )
+                sample = {"volume": volume, "metadata": {"experiment_index": 0}}
+                with (
+                    patch("fastfib.data.dataset.random_rot90_xy", side_effect=lambda t: t),
+                    patch("fastfib.data.dataset.random_flip", side_effect=lambda t, dim, p=0.5: t),
+                    patch("fastfib.data.dataset.random_transpose_2d", side_effect=lambda t, p=0.5: t),
+                ):
+                    output = transform(sample)
+                self.assertEqual(bool(output["mask"][0, 0, 0]), expect_target_masked)
+                self.assertTrue(bool(output["mask"][0, 0, 1]))
+
+    def test_compute_mean_std_constant_volume_and_zero_std_normalization(self) -> None:
+        import tempfile
+        import warnings
+        from pathlib import Path
+        from fastfib.commands.preprocess import compute_mean_std
+        from fastfib.data.dataset import normalize_z_score
+        from fastfib.data.prepared import write_global_stats
+
+        stats = [(111.0, 0.0, 16) for _ in range(11)]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            mean, std = compute_mean_std(stats)
+        self.assertEqual(caught, [])
+        self.assertEqual(mean, 111.0)
+        self.assertEqual(std, 0.0)
+
+        normalized = normalize_z_score(torch.full((2, 2), 111.0), mean, std)
+        self.assertTrue(torch.isfinite(normalized).all())
+        self.assertTrue(torch.allclose(normalized, torch.zeros((2, 2))))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaises(ValueError):
+                write_global_stats(Path(tmpdir) / "bad.json", {"mean": [1.0], "std": [float("nan")]})
+
+    def test_preprocess_deduplicates_overlapping_z_slices_in_global_stats(self) -> None:
+        import tempfile
+        from pathlib import Path
+        import tifffile
+        from omegaconf import OmegaConf
+        from fastfib.commands.preprocess import Preprocess
+        from fastfib.data.prepared import global_stats_name, read_global_stats
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            d0 = root / "d0"
+            d1 = root / "d1"
+            d0.mkdir()
+            d1.mkdir()
+            # 12 slices: first 4 are 10, middle 4 (overlapped by chunks) are 200, last 4 are 10.
+            # Without Z deduplication, the overlapped slices get counted twice, biasing mean upward.
+            values = [10] * 4 + [200] * 4 + [10] * 4
+            for z, val in enumerate(values):
+                plane = np.full((8, 8), val, dtype=np.uint8)
+                tifffile.imwrite(d0 / f"s_{z:03d}.tif", plane)
+                tifffile.imwrite(d1 / f"s_{z:03d}.tif", plane)
+
+            out_dir = root / "prepared"
+            cfg = OmegaConf.create(
+                {
+                    "model_ndim": 3,
+                    "non_interactive": True,
+                    "data": {
+                        "dataset_dir": str(out_dir),
+                        "train_load_dir_list": [[str(d0), str(d1)]],
+                        "validation_load_dir_list": [],
+                        "test_load_dir_list": [],
+                        "patch_shape": [8, 8, 8],
+                        "patch_overlap": [4, 0, 0],
+                        "patch_extra_pad": [2, 0, 0],
+                        "samples_per_shard": 64,
+                        "num_shard_writers": 2,
+                        "max_workers": 2,
+                    },
+                }
+            )
+            Preprocess(cfg)
+            stats = read_global_stats(out_dir / "train" / "metadata" / global_stats_name("000"))
+            expected_mean = float(np.mean(values))
+            expected_std = float(np.std(values))
+            self.assertAlmostEqual(stats["mean"][0], expected_mean, places=6)
+            self.assertAlmostEqual(stats["std"][0], expected_std, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

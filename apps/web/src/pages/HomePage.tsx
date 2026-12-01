@@ -23,7 +23,7 @@ export default function HomePage() {
           <a className={styles.link} href={LAB_URL} target="_blank" rel="noreferrer">
             Kirchhausen Lab
           </a>
-          .
+          . If you use FastFIB in your work, please cite FastFIB.
         </p>
       </footer>
     </section>

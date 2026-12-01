@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { inspectDenoiseCheckpoint, validateDenoiseDatasets } from "../api/denoise";
 import type { DenoiseCheckpointInfo, DenoiseDimension, ValidateDenoiseDatasetsResponse } from "../api/denoise";
@@ -64,6 +64,8 @@ export default function PretrainPage() {
   const [dimension, setDimension] = useState<DenoiseDimension>("3d");
   // The packaged recipe of each 2D/3D, loaded once each.
   const [defaults, setDefaults] = useState<Partial<Record<DenoiseDimension, PretrainSettings>>>({});
+  const defaultsRef = useRef(defaults);
+  defaultsRef.current = defaults;
   const [defaultsError, setDefaultsError] = useState<string | null>(null);
   const [form, setForm] = useState<PretrainForm | null>(null);
   const [base, setBase] = useState(true);
@@ -102,14 +104,18 @@ export default function PretrainPage() {
 
   // The recipe of the chosen 2D/3D; changing the dimension puts its recipe in place.
   useEffect(() => {
-    const loaded = defaults[dimension];
+    const loaded = defaultsRef.current[dimension];
     if (loaded) {
+      setDefaultsError(null);
       setForm(formFromSettings(loaded));
       return;
     }
+    setForm(null);
+    setDefaultsError(null);
     const controller = new AbortController();
     getPretrainDefaults(dimension, { signal: controller.signal })
       .then((settings) => {
+        if (controller.signal.aborted) return;
         setDefaults((prev) => ({ ...prev, [dimension]: settings }));
         setDefaultsError(null);
         setForm(formFromSettings(settings));
@@ -119,7 +125,6 @@ export default function PretrainPage() {
         setDefaultsError(error instanceof Error ? error.message : "Unknown error");
       });
     return () => controller.abort();
-    // Only the dimension decides which recipe is loaded.
   }, [dimension]);
 
   // Deblur alone needs a base model: read what the chosen file is as soon as its path settles.
@@ -350,7 +355,7 @@ export default function PretrainPage() {
           <ValidationSummary
             valid={validation.data.valid}
             title="Training and validation sets"
-            defaultCollapsed
+            defaultCollapsed={validation.data.valid}
             reasons={validation.data.reasons}
             items={validation.data.pairs.map((pair, idx) => {
               const kind: ListKind = idx < trainingCount ? "training" : "validation";
@@ -407,14 +412,20 @@ export default function PretrainPage() {
                   explanation="Train the base denoiser."
                   checked={base}
                   disabled={runBusy}
-                  onChange={(event) => setBase(event.target.checked)}
+                  onChange={(event) => {
+                    setBase(event.target.checked);
+                    setRunError(null);
+                  }}
                 />
                 <Checkbox
                   label="Deblur"
                   explanation="Train the deblur model on top of the base denoiser (this run's, or an existing one)."
                   checked={deblur}
                   disabled={runBusy}
-                  onChange={(event) => setDeblur(event.target.checked)}
+                  onChange={(event) => {
+                    setDeblur(event.target.checked);
+                    setRunError(null);
+                  }}
                 />
                 {dimension === "2d" && deblur ? (
                   <span className={workflowStyles.rowWarning} role="status">
@@ -439,7 +450,10 @@ export default function PretrainPage() {
                     value={baseCheckpoint}
                     disabled={runBusy}
                     placeholder="/path/to/train/last.pt"
-                    onChange={(event) => setBaseCheckpoint(event.target.value)}
+                    onChange={(event) => {
+                      setBaseCheckpoint(event.target.value);
+                      setRunError(null);
+                    }}
                   />
                   <span
                     id={baseNoteId}
@@ -474,9 +488,10 @@ export default function PretrainPage() {
                       step="any"
                       value={sigmaMax[idx] ?? ""}
                       disabled={runBusy || !deblur}
-                      onChange={(event) =>
-                        setSigmaMax(sigmaMax.map((value, i) => (i === idx ? event.target.value : value)))
-                      }
+                      onChange={(event) => {
+                        setSigmaMax(sigmaMax.map((value, i) => (i === idx ? event.target.value : value)));
+                        setRunError(null);
+                      }}
                     />
                   </Field>
                 ))}
@@ -516,7 +531,10 @@ export default function PretrainPage() {
               <GpuSelection
                 status={gpus.status}
                 value={gpus.value}
-                onChange={gpus.setValue}
+                onChange={(value) => {
+                  gpus.setValue(value);
+                  setRunError(null);
+                }}
                 onRetry={() => void gpus.refresh()}
                 disabled={runBusy}
                 jobLabel="pretrain job"
@@ -538,7 +556,10 @@ export default function PretrainPage() {
                     explanation:
                       "The run's folder: its prepared data, the base model (train/last.pt) and the deblur model (train_deblur/last.pt).",
                     disabled: runBusy,
-                    onChange: setModelName,
+                    onChange: (value: string) => {
+                      setModelName(value);
+                      setRunError(null);
+                    },
                   },
                 ]}
               />
@@ -546,7 +567,10 @@ export default function PretrainPage() {
               <AdvancedOptions
                 isDefault={changedSettings === 0}
                 onRestoreDefaults={() => {
-                  if (form && defaultForm) setForm(withDefaultAdvanced(form, defaultForm));
+                  if (form && defaultForm) {
+                    setForm(withDefaultAdvanced(form, defaultForm));
+                    setRunError(null);
+                  }
                 }}
                 disabled={runBusy || !form}
               >
@@ -706,8 +730,10 @@ export default function PretrainPage() {
         onClose={() => setPickerOpenFor(null)}
         onSelect={(path) => {
           if (!pickerOpenFor) return;
-          if (pickerOpenFor.kind === "base") setBaseCheckpoint(path);
-          else lists[pickerOpenFor.list].setPath(pickerOpenFor.setId, pickerOpenFor.role, path);
+          if (pickerOpenFor.kind === "base") {
+            setBaseCheckpoint(path);
+            setRunError(null);
+          } else lists[pickerOpenFor.list].setPath(pickerOpenFor.setId, pickerOpenFor.role, path);
           setPickerOpenFor(null);
         }}
       />
@@ -719,6 +745,7 @@ export default function PretrainPage() {
         onClose={() => setSaveDirPickerOpen(false)}
         onSelect={(path) => {
           setSaveDir(path);
+          setRunError(null);
           setSaveDirPickerOpen(false);
         }}
       />

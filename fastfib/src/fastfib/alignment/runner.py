@@ -477,8 +477,12 @@ def _work(stage, index, payload):
     # Every rigid measurement is made on the slices as corrected (deformation runs first).
     if stage.startswith("far"):
         from ._kernels.dense_selection import direct_shift
+        from ._kernels.regional_candidates import InsufficientSupport
 
-        result = direct_shift(_corrected((index, index + int(stage[3:]))), payload, radius=FAR_RADIUS)
+        try:
+            result = direct_shift(_corrected((index, index + int(stage[3:]))), payload, radius=FAR_RADIUS)
+        except InsufficientSupport:
+            result = dict(resolved=False, reason="insufficient_support")
     elif stage.startswith("vote"):
         # The same pair matched band by band around its whole-image shift; on request also on
         # two halves of the pixels with nothing in common, whose difference is the random error.
@@ -1247,20 +1251,30 @@ def _windows(inventory, root, align_with, outputs, bits, quantiles, resume, canc
     return windows
 
 
-def _claim(folder, root, overwrite, resume):
-    """Prepare a stack directory of this run: new, or one an alignment run wrote (replaced or resumed)."""
+def _validate_claim(folder, root, overwrite, resume):
+    """Validate that ``folder`` can be claimed before any existing output or ``root`` is deleted."""
     if folder.is_symlink():
         raise ValueError(f"Output directory cannot be a symbolic link: {folder}")
     if folder.exists() and not folder.is_relative_to(root):
+        if folder.is_dir() and not any(folder.iterdir()):
+            if not overwrite and not resume:
+                raise FileExistsError(f"Output exists: {folder}; use resume or explicit overwrite")
+            return
         marker = folder / MARKER
         if not marker.is_file():
             raise ValueError(f"Refusing to modify an output directory not written by an alignment run: {folder}")
-        if overwrite:
-            shutil.rmtree(folder)
-        elif not resume:
-            raise FileExistsError(f"Output exists: {folder}; use resume or explicit overwrite")
-        elif json.loads(marker.read_text()).get("run") != str(root):
-            raise ValueError(f"Output belongs to another alignment run: {folder}")
+        if not overwrite:
+            if not resume:
+                raise FileExistsError(f"Output exists: {folder}; use resume or explicit overwrite")
+            if json.loads(marker.read_text()).get("run") != str(root):
+                raise ValueError(f"Output belongs to another alignment run: {folder}")
+
+
+def _claim(folder, root, overwrite, resume):
+    """Prepare a stack directory of this run: new, or one an alignment run wrote (replaced or resumed)."""
+    _validate_claim(folder, root, overwrite, resume)
+    if folder.exists() and not folder.is_relative_to(root) and overwrite:
+        shutil.rmtree(folder)
     folder.mkdir(parents=True, exist_ok=True)
     _write(folder / MARKER, dict(run=str(root)))
 
@@ -1298,8 +1312,10 @@ def _align(
     fine_fit = fine_fit_choice(xy_nm, fine_fit)
     if resume and overwrite:
         raise ValueError("resume and overwrite are mutually exclusive")
-    if z_nm is not None and not z_nm > 0:
-        raise ValueError("z_nm must be positive")
+    if z_nm is not None and (
+        isinstance(z_nm, bool) or not isinstance(z_nm, (int, float)) or not 0 < z_nm < float("inf")
+    ):
+        raise ValueError("z_nm must be a finite, positive slice thickness in nm")
     if remove_lean and not LEAN_SLICES > 0:
         raise ValueError("lean_slices must be positive")
     import torch
@@ -1335,8 +1351,13 @@ def _align(
     if outputs is None:
         names = [folder.name for folder in folders]
         outputs = {k: root / (name if names.count(name) == 1 else f"{name}_{k + 1}") for k, name in enumerate(names)}
-    outputs = {int(k): Path(v).absolute().resolve() for k, v in outputs.items()}
-    unspaced_outputs = {int(k): Path(v).absolute().resolve() for k, v in (unspaced_outputs or {}).items()}
+    raw_outputs = {int(k): Path(v).absolute() for k, v in outputs.items()}
+    raw_unspaced = {int(k): Path(v).absolute() for k, v in (unspaced_outputs or {}).items()}
+    for folder in (*raw_outputs.values(), *raw_unspaced.values()):
+        if folder.is_symlink():
+            raise ValueError(f"Output directory cannot be a symbolic link: {folder}")
+    outputs = {k: v.resolve() for k, v in raw_outputs.items()}
+    unspaced_outputs = {k: v.resolve() for k, v in raw_unspaced.items()}
     if not outputs or any(not 0 <= k < count for k in outputs):
         raise ValueError(f"outputs must map detectors among 0..{count - 1} to directories")
     if unspaced_outputs and z_nm is None:
@@ -1439,14 +1460,18 @@ def _align(
             marker = root / "run.json"
             if not marker.is_file() or json.loads(marker.read_text()).get("format") != run["format"]:
                 raise ValueError("Refusing to modify an output directory not owned by this runner")
-            if overwrite:
-                shutil.rmtree(root)
-            elif not resume:
-                raise FileExistsError(f"Output exists: {root}; use resume or explicit overwrite")
-            elif json.loads(marker.read_text()) != run:
-                raise ValueError("Resume requires identical inputs, settings, numerical versions and code")
+            if not overwrite:
+                if not resume:
+                    raise FileExistsError(f"Output exists: {root}; use resume or explicit overwrite")
+                if json.loads(marker.read_text()) != run:
+                    raise ValueError("Resume requires identical inputs, settings, numerical versions and code")
         elif resume:
             raise FileNotFoundError(f"No run to resume: {root}")
+        # Validate every destination before deleting root or any earlier destination.
+        for folder in destinations:
+            _validate_claim(folder, root, overwrite, resume)
+        if root.exists() and overwrite:
+            shutil.rmtree(root)
         root.mkdir(exist_ok=True)
         for name in ("checkpoints", "logs"):
             folder = root / name

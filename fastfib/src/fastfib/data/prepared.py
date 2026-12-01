@@ -30,7 +30,7 @@ def global_stats_name(experiment: str) -> str:
 def _write_json(path: str | os.PathLike, payload) -> None:
     path = Path(path)
     part = path.with_name(path.name + ".part")
-    part.write_text(json.dumps(payload), encoding="utf-8")
+    part.write_text(json.dumps(payload, allow_nan=False), encoding="utf-8")
     os.replace(part, path)
 
 

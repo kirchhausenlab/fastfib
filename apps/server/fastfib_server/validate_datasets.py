@@ -11,7 +11,7 @@ import numpy as np
 import tifffile
 
 from fastfib.slices import list_slice_files
-from fastfib_server.fs_roots import PathRejected, configured_fs_roots, require_path
+from fastfib_server.fs_roots import PathRejected, configured_fs_roots, filter_paths_within_roots, require_path
 from fastfib_server.tiff_inspection import (
     TiffPreprocessInfo,
     inspect_tiff_preprocess_info,
@@ -65,9 +65,9 @@ def layout_reason(name: str, info: TiffPreprocessInfo, consumer: Consumer) -> st
     return None
 
 
-def list_top_level_tiffs(dir_path: Path) -> list[Path]:
+def list_top_level_tiffs(dir_path: Path, allowed_roots: Sequence[Path] | None = None) -> list[Path]:
     """The slices of a dataset folder, in FastFIB's slice order (see ``fastfib.slices``)."""
-    return list_slice_files(dir_path)
+    return filter_paths_within_roots(list_slice_files(dir_path), allowed_roots)
 
 
 def _read_first_pixel_value(path: Path) -> int | float | None:
@@ -161,7 +161,7 @@ def validate_datasets(
             dataset["resolvedPath"] = str(resolved)
 
             try:
-                tiff_files = list_top_level_tiffs(resolved)
+                tiff_files = list_top_level_tiffs(resolved, allowed_roots=allowed_roots)
             except PermissionError:
                 dataset["valid"] = False
                 dataset["reasons"].append("Permission denied while scanning directory.")

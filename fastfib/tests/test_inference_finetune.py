@@ -76,6 +76,100 @@ class InferenceFinetuneTests(unittest.TestCase):
             with self.assertRaisesRegex(FileNotFoundError, "sample_count_000.json is missing"):
                 task.expected_batches()
 
+    def test_inference_detects_nan_after_finite_first_batch_and_cleans_up_resources(self) -> None:
+        import numpy as np
+        from fastfib.data.utils import get_volume_pad
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            inf_dir = root / "inference"
+            inf_dir.mkdir()
+            shape = (4, 4, 4)
+            args = SimpleNamespace(patch_shape=[1, 4, 4], patch_overlap=[0, 0, 0], patch_extra_pad=[0, 0, 0])
+            metadata = get_volume_pad(args, {"shape": shape})
+
+            task = Inference.__new__(Inference)
+            task.cfg = OmegaConf.create(
+                {
+                    "inference": {
+                        "inference_dir": str(inf_dir),
+                        "batch_size": 1,
+                        "print_freq": 100,
+                        "quantiles": [0.01, 0.98],
+                    }
+                }
+            )
+            task.model_ndim = 2
+            task.inference_uses_base = True
+            task.inference_sigma = torch.zeros(2, dtype=torch.float32)
+            task.model_section = SimpleNamespace(mixed_precision=False)
+            task.input_memory_format = None
+            task.compute_dtype = torch.float32
+            task.output_dtype = np.float32
+            task.world_size = 1
+            task.rank = 0
+            task.device = torch.device("cpu")
+            task.metadata = metadata
+            task.patch_shape = torch.tensor(metadata["patch_shape"])
+            task.overlap = torch.tensor([0, 0, 0])
+            task.extra_pad = [0, 0, 0]
+            task.batches = 2
+            task.temp_file = inf_dir / "temp.dat"
+            task.temp_mask = inf_dir / "temp_mask.dat"
+            task.lock_fd = None
+            task.lock_file = None
+            np.memmap(task.temp_file, dtype=np.float32, mode="w+", shape=shape).flush()
+            np.memmap(task.temp_mask, dtype="bool", mode="w+", shape=shape).flush()
+            task.open_output_memmaps(mode="r+")
+            task.log = lambda *_args, **_kwargs: None
+            task.maybe_load_megacache = lambda _x: None
+            task.save_megacache = lambda: None
+
+            # Batch 0 returns finite predictions; batch 1 returns NaN.
+            class _BatchModel(torch.nn.Module):
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.calls = 0
+
+                def forward(self, x, input_stats=None):
+                    _ = input_stats
+                    self.calls += 1
+                    if self.calls == 1:
+                        return torch.linspace(0.0, 1.0, x.numel(), dtype=x.dtype).reshape_as(x)
+                    return torch.full_like(x, float("nan"))
+
+            task.base_model = _BatchModel()
+            task.deblur_model = None
+
+            def sample_meta(z: int) -> dict:
+                return {
+                    "z_coords": np.array([z], dtype=np.int64),
+                    "y_coords": np.arange(4, dtype=np.int64),
+                    "x_coords": np.arange(4, dtype=np.int64),
+                }
+
+            def batch(z: int) -> dict:
+                return {
+                    "collated_input": torch.ones((1, 1, 4, 4), dtype=torch.float32),
+                    "collated_input_stats": torch.zeros((1, 2), dtype=torch.float32),
+                    "collated_mask": torch.ones((1, 1, 4, 4), dtype=torch.bool),
+                    "collated_metadata": [sample_meta(z)],
+                }
+
+            task.inference_loader = [batch(0), batch(1)]
+
+            with mock.patch("fastfib.commands.inference.cleanup") as mock_cleanup:
+                with self.assertRaisesRegex(RuntimeError, "NaN intensities"):
+                    task.run_inference()
+                mock_cleanup.assert_called_once_with(1)
+
+            # Resources cleaned up despite error (M7).
+            self.assertIsNone(task.lock_fd)
+            self.assertIsNone(task.output_array)
+            self.assertIsNone(task.output_mask)
+            self.assertFalse(task.lock_file.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

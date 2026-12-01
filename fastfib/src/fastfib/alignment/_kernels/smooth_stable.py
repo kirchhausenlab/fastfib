@@ -58,7 +58,8 @@ def solve(scores, centers, radius, change_cost=0.03, bend_cost=0.1, screening=Fa
     # Keep both finite-difference samples inside the spline's fitted domain.
     point = np.clip(initial.ravel() + 0.123, -radius + 1e-3, radius - 1e-3)
     _, g = objective(point)
-    for j in [10, len(point) // 2, len(point) - 10]:
+    check_indices = sorted({min(10, len(point) - 1), len(point) // 2, max(0, len(point) - 10)})
+    for j in check_indices:
         delta = np.zeros_like(point)
         delta[j] = 1e-5
         actual = (objective(point + delta)[0] - objective(point - delta)[0]) / 2e-5

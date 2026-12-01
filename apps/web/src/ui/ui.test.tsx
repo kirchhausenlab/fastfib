@@ -1,16 +1,25 @@
 import { useState } from "react";
+import { MemoryRouter } from "react-router";
 import axe from "axe-core";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { OverwriteDialog } from "../patterns/OverwriteDialog";
+import { ValidationSummary } from "../patterns/ValidationSummary";
 import ThemeToggle from "../components/ThemeToggle";
+import TopNav from "../components/TopNav";
+import HomePage from "../pages/HomePage";
 import { Button } from "./Button";
 import { Checkbox, Field, SegmentedControl, TextInput } from "./Controls";
 import { Dialog } from "./Dialog";
 import { Alert, Badge, Progress } from "./Feedback";
 import { Panel } from "./Layout";
+import { Tooltip, tooltipStyles } from "./Tooltip";
+
+vi.mock("../components/JobsProvider", () => ({
+  useJobs: () => ({ jobs: [], loading: false, error: null, refresh: vi.fn() }),
+}));
 
 describe("UI primitives", () => {
   it("exposes a disabled busy button without replacing its label", () => {
@@ -81,6 +90,108 @@ describe("UI primitives", () => {
       screen.getByRole("tooltip", { hidden: true }).id,
     );
   });
+
+  it("supports roving tabIndex and arrow-key navigation on SegmentedControl, skipping disabled options", async () => {
+    const user = userEvent.setup();
+    function Example() {
+      const [value, setValue] = useState<"a" | "b" | "c">("a");
+      return (
+        <SegmentedControl
+          label="Choice"
+          value={value}
+          options={[
+            { value: "a", label: "Alpha" },
+            { value: "b", label: "Beta", disabled: true },
+            { value: "c", label: "Gamma" },
+          ]}
+          onChange={setValue}
+        />
+      );
+    }
+    render(<Example />);
+
+    const alpha = screen.getByRole("radio", { name: "Alpha" });
+    const beta = screen.getByRole("radio", { name: "Beta" });
+    const gamma = screen.getByRole("radio", { name: "Gamma" });
+    expect(alpha).toHaveAttribute("tabindex", "0");
+    expect(beta).toHaveAttribute("tabindex", "-1");
+    expect(gamma).toHaveAttribute("tabindex", "-1");
+
+    alpha.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(gamma).toHaveFocus();
+    expect(gamma).toHaveAttribute("aria-checked", "true");
+    expect(gamma).toHaveAttribute("tabindex", "0");
+    expect(alpha).toHaveAttribute("tabindex", "-1");
+
+    await user.keyboard("{ArrowLeft}");
+    expect(alpha).toHaveFocus();
+    expect(alpha).toHaveAttribute("aria-checked", "true");
+
+    await user.keyboard("{End}");
+    expect(gamma).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(alpha).toHaveFocus();
+  });
+
+  it("supports bottom placement and right alignment on Tooltips and uses bottom placement in TopNav", () => {
+    render(
+      <MemoryRouter>
+        <TopNav activityOpen={false} onToggleActivity={vi.fn()} />
+        <Tooltip content="Right bottom tip" placement="bottom" align="right">
+          <button type="button">Trigger</button>
+        </Tooltip>
+      </MemoryRouter>,
+    );
+
+    const pretrainTooltip = screen.getByText(/Train a new model from scratch/);
+    expect(pretrainTooltip).toHaveClass(tooltipStyles.bottom);
+    const customTooltip = screen.getByText("Right bottom tip");
+    expect(customTooltip).toHaveClass(tooltipStyles.bottom, tooltipStyles.alignRight);
+  });
+
+  it("shows Invalid badge when ValidationSummary is collapsed and expands when valid turns false", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ValidationSummary
+        valid={false}
+        title="Sets"
+        defaultCollapsed={false}
+        items={[{ key: "1", title: "Set 1", valid: false, reasons: ["Missing TIFFs"] }]}
+      />,
+    );
+
+    expect(screen.getByText("Missing TIFFs")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Collapse" }));
+    expect(screen.getByText("Invalid")).toBeInTheDocument();
+
+    rerender(
+      <ValidationSummary
+        valid={true}
+        title="Sets"
+        defaultCollapsed={true}
+        items={[{ key: "1", title: "Set 1", valid: true }]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Expand" })).toBeInTheDocument();
+
+    rerender(
+      <ValidationSummary
+        valid={false}
+        title="Sets"
+        defaultCollapsed={false}
+        items={[{ key: "1", title: "Set 1", valid: false, reasons: ["Bad shape"] }]}
+      />,
+    );
+    expect(screen.getByText("Bad shape")).toBeVisible();
+  });
+
+  it("includes the lab credit and citation request in the HomePage footer", () => {
+    render(<HomePage />);
+    const footer = screen.getByRole("contentinfo");
+    expect(footer).toHaveTextContent("Kirchhausen Lab");
+    expect(footer).toHaveTextContent(/cite FastFIB/i);
+  });
 });
 
 describe("dialogs", () => {
@@ -107,6 +218,29 @@ describe("dialogs", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
+  });
+
+  it("keeps focus on an autoFocused input across parent re-renders with new onClose references", async () => {
+    const user = userEvent.setup();
+    function Example() {
+      const [open, setOpen] = useState(true);
+      const [text, setText] = useState("");
+      return (
+        <Dialog open={open} title="Edit notes" onClose={() => setOpen(false)}>
+          <TextInput aria-label="Notes" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+        </Dialog>
+      );
+    }
+    render(<Example />);
+
+    const input = screen.getByRole("textbox", { name: "Notes" });
+    // Even after the 0ms focus timer runs, focus must remain on the autoFocused input.
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+    expect(input).toHaveFocus();
+
+    await user.type(input, "hello");
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("hello");
   });
 
   it("uses the shared destructive confirmation treatment", async () => {

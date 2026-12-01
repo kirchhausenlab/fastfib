@@ -108,6 +108,7 @@ export default function JobActivityItem({
                 size="compact"
                 variant="secondary"
                 busy={action.busy === "resume"}
+                disabled={action.busy !== null}
                 onClick={() => void runAction("resume", onResume)}
               >
                 Resume
@@ -117,6 +118,7 @@ export default function JobActivityItem({
               size="compact"
               variant="quiet"
               busy={action.busy === "remove"}
+              disabled={action.busy !== null}
               onClick={() => void runAction("remove", onRemove)}
             >
               Close

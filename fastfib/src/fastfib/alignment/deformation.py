@@ -230,11 +230,14 @@ def _near(sums, counts):
     if not (held_counts > 0).all((0, 1)).any():
         return False
     reduction, z = _band_table(held_sums, held_counts, _band_edges(held_counts))
+    # Respect overridden acceptance thresholds so lowered FLOOR/MIN_Z still triggers exact CPU refitting.
+    screen_floor = min(SCREEN_FLOOR, FLOOR * 0.7)
+    screen_z = min(SCREEN_Z, MIN_Z * 0.7)
     with np.errstate(invalid="ignore"):
         return bool(
             (
-                (reduction[:, :, 0] >= SCREEN_FLOOR).all((0, 1))
-                & (z[:, :, 0] >= SCREEN_Z).all((0, 1))
+                (reduction[:, :, 0] >= screen_floor).all((0, 1))
+                & (z[:, :, 0] >= screen_z).all((0, 1))
                 & (reduction[:, :, 1] > SCREEN_ESB).all((0, 1))
             ).any()
         )

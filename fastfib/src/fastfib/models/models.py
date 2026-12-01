@@ -116,13 +116,19 @@ def _prepare_model(
     if compile:
         model = torch.compile(model)
     if world_size > 1:
-        model = DDP(
-            model,
-            device_ids=[device],
-            output_device=device,
-            find_unused_parameters=False,
-            broadcast_buffers=False,
+        ddp_kwargs = {
+            "find_unused_parameters": False,
+            "broadcast_buffers": False,
+        }
+        is_cuda = (
+            isinstance(device, int)
+            or (isinstance(device, torch.device) and device.type == "cuda")
+            or (isinstance(device, str) and device.startswith("cuda"))
         )
+        if is_cuda:
+            ddp_kwargs["device_ids"] = [device]
+            ddp_kwargs["output_device"] = device
+        model = DDP(model, **ddp_kwargs)
     return model
 
 

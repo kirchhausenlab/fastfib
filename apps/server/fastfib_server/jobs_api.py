@@ -71,6 +71,50 @@ def _roots() -> list[Path]:
     return fs_roots.configured_fs_roots().roots
 
 
+def _resolve_output_dir(save_dir: Path, name: str, *, label: str) -> Path:
+    """Resolve ``save_dir / name`` after rejecting escaping paths and symbolic links at the output path."""
+    raw = save_dir / name
+    resolved = raw.resolve()
+    if not resolved.is_relative_to(save_dir):
+        raise HTTPException(status_code=400, detail=f"Invalid {label}: {name!r}.")
+    if raw.is_symlink():
+        raise HTTPException(status_code=400, detail=f"{raw} is a symbolic link; FastFIB does not replace it.")
+    return resolved
+
+
+def _align_replace_problem(target: Path) -> str | None:
+    """Why an alignment cannot replace ``target``; None when absent, empty, or marked by an alignment run."""
+    if target.is_symlink():
+        return f"{target} is a symbolic link; FastFIB does not replace it."
+    if not target.exists():
+        return None
+    if not target.is_dir():
+        return f"{target} is a file, not an alignment output folder; FastFIB does not replace it."
+    if not any(target.iterdir()):
+        return None
+    if not (target / ALIGNMENT_MARKER).is_file():
+        return (
+            f"{target} was not written by an alignment run; FastFIB does not replace it. "
+            "Choose another name, or delete the folder yourself."
+        )
+    return None
+
+
+def _pretrain_replace_problem(run_dir: Path) -> str | None:
+    """Why Pretrain cannot replace ``run_dir``; None when absent, empty, or marked by ``pretrain_config.yaml``."""
+    if run_dir.is_symlink():
+        return f"{run_dir} is a symbolic link; it is not replaced."
+    if not run_dir.exists():
+        return None
+    if not run_dir.is_dir():
+        return f"{run_dir} is a file, not a Pretrain run folder; it is not replaced."
+    if not any(run_dir.iterdir()):
+        return None
+    if not (run_dir / _PRETRAIN_CONFIG).is_file():
+        return f"{run_dir} is not a Pretrain run folder; it is not replaced."
+    return None
+
+
 def _require_replaceable(outputs: Iterable[Path], kind: str) -> None:
     """Refuse, before any overwrite question, an existing output this job type did not write: FastFIB
     deletes only its own folders (see ``fastfib.outputs``)."""
@@ -1051,7 +1095,9 @@ def _pretrain_settings(template: Any, payload: StartPretrainJobRequest) -> dict[
     }
 
 
-def _pretrain_settings_problem(settings: dict[str, Any], dimension: str, deblur: bool) -> str | None:
+def _pretrain_settings_problem(
+    settings: dict[str, Any], dimension: str, *, base: bool = True, deblur: bool = True
+) -> str | None:
     shape, overlap = settings["patch_shape"], settings["patch_overlap"]
     if any(v <= 0 for v in shape) or any(v < 0 for v in overlap):
         return "Patch sizes must be positive and overlaps not negative."
@@ -1059,7 +1105,7 @@ def _pretrain_settings_problem(settings: dict[str, Any], dimension: str, deblur:
         return "Each patch overlap must be smaller than the patch size."
     if dimension == "2d" and (shape[0] != 1 or overlap[0] != 0):
         return "A 2D model works on single planes: the patch's Z size must be 1 and its Z overlap 0."
-    if settings["warmup_steps"] >= settings["base_steps"] or (
+    if (base and settings["warmup_steps"] >= settings["base_steps"]) or (
         deblur and settings["warmup_steps"] >= settings["deblur_steps"]
     ):
         return "The warmup must be shorter than every trained stage."
@@ -1169,11 +1215,12 @@ def _build_pretrain_config(job: PretrainJobState) -> None:
 def _run_pretrain_job(job: PretrainJobState) -> None:
     try:
         run = Path(job.run_dir)
+        problem = _pretrain_replace_problem(run)
+        if problem:
+            raise OutputNotReplaceable(problem)
         if not job.resume and (run.exists() or run.is_symlink()):
             if not job.overwrite:
                 raise FileExistsError(str(run))
-            if run.is_symlink() or not (run / _PRETRAIN_CONFIG).is_file():
-                raise RuntimeError(f"{run} is not a Pretrain run folder; it is not replaced.")
             shutil.rmtree(run)
         _build_pretrain_config(job)
 
@@ -1445,11 +1492,9 @@ def _replace_align_records(job: AlignJobState, pair: dict[str, Any]) -> None:
         target = pair[f"{role}_output_dir"]
         if not target or not (Path(target).exists() or Path(target).is_symlink()):
             continue
-        if Path(target).is_symlink() or not (Path(target) / ALIGNMENT_MARKER).is_file():
-            raise OutputNotReplaceable(
-                f"{target} was not written by an alignment run; FastFIB does not replace it. "
-                "Choose another name, or delete the folder yourself."
-            )
+        problem = _align_replace_problem(Path(target))
+        if problem:
+            raise OutputNotReplaceable(problem)
         if not job.overwrite:
             raise FileExistsError(target)
     record_dirs = records.replace_records(Path(job.save_dir), _align_output_names(pair), overwrite=job.overwrite)
@@ -1582,13 +1627,23 @@ def _run_roi_save_job(job: RoiSaveJobState) -> None:
             round_down_shapes=job.round_down_shapes,
             copy_metadata_risky=job.copy_metadata_risky,
             mask_cval=job.mask_cval,
+            allowed_roots=_roots(),
         )
-        # Every output is checked before the records are replaced; save_roi_fast replaces the outputs.
+        # Every output is checked before the records are replaced; save_roi_fast replaces both together
+        # only after validation and window measurement succeed.
         for plan in plans:
             problem = replace_problem(plan.output_dir, "roi")
             if problem:
                 raise OutputNotReplaceable(problem)
-        record_dirs = records.replace_records(save_dir, [plan.save_to for plan in plans], overwrite=job.overwrite)
+        record_problem = records.replace_records_problem(save_dir, [plan.save_to for plan in plans])
+        if record_problem:
+            raise OutputNotReplaceable(record_problem)
+        record_dirs: list[Path] = []
+
+        def on_before_replace() -> None:
+            record_dirs[:] = records.replace_records(
+                save_dir, [plan.save_to for plan in plans], overwrite=job.overwrite
+            )
 
         with job.lock:
             job.total = sum(len(p.tiff_paths) for p in plans)
@@ -1618,10 +1673,13 @@ def _run_roi_save_job(job: RoiSaveJobState) -> None:
             overwrite=job.overwrite,
             on_progress=on_progress,
             on_stage=on_stage,
+            on_before_replace=on_before_replace,
         )
         with job.lock:
             job.conversions = result.conversions
         _raise_if_stopped(job)
+        if not record_dirs and plans:
+            on_before_replace()
 
         for plan, record_dir, conversion in zip(plans, record_dirs, result.conversions, strict=True):
             write_roi_metadata_txt(
@@ -1676,12 +1734,10 @@ def start_roi_save_job(
 
         resolved = require_path(item.source_dir, roots, "dir", f"Dataset {idx + 1}")
 
-        out_dir = (save_dir / save_to).resolve()
-        if not out_dir.is_relative_to(save_dir):
-            raise HTTPException(status_code=400, detail=f"Invalid save-to folder: {save_to!r}.")
+        out_dir = _resolve_output_dir(save_dir, save_to, label="save-to folder")
 
         # A cval the data cannot hold is refused now; an empty folder fails when the job plans its slices.
-        first_tiff = next(iter(list_top_level_tiffs(resolved)), None)
+        first_tiff = next(iter(list_top_level_tiffs(resolved, allowed_roots=roots)), None)
         if first_tiff is not None:
             try:
                 check_mask_cval_for_tiff(mask_cval, first_tiff)
@@ -1827,9 +1883,7 @@ def start_align_job(
                 raise HTTPException(status_code=400, detail=f"Duplicate output folder name: {name!r}.")
             seen_names.add(name)
             names[role] = name
-            output_dir = (save_dir / name).resolve()
-            if not output_dir.is_relative_to(save_dir):
-                raise HTTPException(status_code=400, detail=f"{label}: invalid output folder name {name!r}.")
+            output_dir = _resolve_output_dir(save_dir, name, label=f"{label} output folder name")
             outputs[role] = str(output_dir)
         if not outputs:
             raise HTTPException(status_code=400, detail=f"{label}: choose at least one detector to write.")
@@ -1858,6 +1912,13 @@ def start_align_job(
         ],
         inputs,
     )
+    for pair in pairs:
+        for target in (pair["primary_output_dir"], pair["secondary_output_dir"]):
+            if not target:
+                continue
+            problem = _align_replace_problem(Path(target))
+            if problem:
+                raise HTTPException(status_code=400, detail=problem)
     _require_replaceable_records(save_dir, all_names)
 
     conflicts: list[dict[str, str]] = []
@@ -2080,11 +2141,7 @@ def start_denoise_job(
             raise HTTPException(status_code=400, detail=f"Duplicate output folder name: {output_name!r}.")
         seen_names.add(output_name)
 
-        output_dir = (save_dir / output_name).resolve()
-        if not output_dir.is_relative_to(save_dir):
-            raise HTTPException(
-                status_code=400, detail=f"Invalid denoised output folder name for pair {idx + 1}: {output_name!r}."
-            )
+        output_dir = _resolve_output_dir(save_dir, output_name, label=f"denoised output folder name for pair {idx + 1}")
 
         record_dir = records.record_dir(save_dir, output_name)
         pairs.append(
@@ -2246,7 +2303,9 @@ def start_pretrain_job(
         raise HTTPException(status_code=400, detail=f"Missing Pretrain configuration template: {template_path}")
     template = OmegaConf.load(template_path)
     settings = _pretrain_settings(template, payload)
-    problem = _pretrain_settings_problem(settings, payload.dimension, payload.deblur)
+    problem = _pretrain_settings_problem(
+        settings, payload.dimension, base=bool(payload.base), deblur=bool(payload.deblur)
+    )
     if problem:
         raise HTTPException(status_code=400, detail=problem)
 
@@ -2314,15 +2373,16 @@ def start_pretrain_job(
     training_sets = checked_sets(payload.training_sets, "Training")
     validation_sets = checked_sets(payload.validation_sets, "Validation")
 
-    run_dir = (save_dir / model_name).resolve()
-    if not run_dir.is_relative_to(save_dir):
-        raise HTTPException(status_code=400, detail=f"Invalid model folder name: {model_name!r}.")
+    run_dir = _resolve_output_dir(save_dir, model_name, label="model folder name")
     _require_outputs_apart([run_dir], inputs)
     if base_checkpoint and Path(base_checkpoint).is_relative_to(run_dir):
         raise HTTPException(
             status_code=400,
             detail=f"The base model {base_checkpoint} is inside {run_dir}, which this training replaces.",
         )
+    problem = _pretrain_replace_problem(run_dir)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
     if run_dir.exists() or run_dir.is_symlink():
         if not payload.overwrite:
             return JSONResponse(
@@ -2332,8 +2392,6 @@ def start_pretrain_job(
                     "conflicts": [{"kind": "pretrain", "outputDir": str(run_dir), "outputName": model_name}],
                 },
             )
-        if run_dir.is_symlink() or not (run_dir / _PRETRAIN_CONFIG).is_file():
-            raise HTTPException(status_code=400, detail=f"{run_dir} is not a Pretrain run folder; it is not replaced.")
 
     job = PretrainJobState(
         job_id=_new_job_id("pretrain"),
@@ -2373,6 +2431,9 @@ def resume_pretrain_job(
     with job.lock:
         if job.status not in ("failed", "halted"):
             raise HTTPException(status_code=409, detail="Only a stopped or failed Pretrain job can be resumed.")
+        problem = _pretrain_replace_problem(Path(job.run_dir))
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
         try:
             _resume_checkpoints(job)
         except ValueError as exc:

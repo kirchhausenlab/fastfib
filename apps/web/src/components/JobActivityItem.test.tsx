@@ -253,6 +253,32 @@ describe("Pretrain job", () => {
     expect(details.textContent).toContain("Resumed from the last saved steps");
     expect(details.textContent).toContain("Stages: deblur on /m/base.pt");
   });
+
+  it("disables Close while Resume is in-flight", async () => {
+    let finishResume: () => void = () => undefined;
+    const onResume = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishResume = resolve;
+        }),
+    );
+    const onRemove = vi.fn(() => Promise.resolve());
+    render(
+      <JobActivityItem
+        job={job}
+        nowMs={Date.now()}
+        queuePosition={null}
+        onStop={vi.fn()}
+        onRemove={onRemove}
+        onResume={onResume}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
+    finishResume();
+  });
 });
 
 describe("denoise job", () => {

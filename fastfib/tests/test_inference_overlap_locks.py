@@ -16,12 +16,12 @@ from fastfib.data.utils import get_volume_pad
 PATCH, OVERLAP, EXTRA = 16, 4, 2
 
 
-def make_task(shape, tmp: Path) -> Inference:
-    args = SimpleNamespace(patch_shape=[PATCH] * 3, patch_overlap=[OVERLAP] * 3, patch_extra_pad=[EXTRA] * 3)
+def make_task(shape, tmp: Path, *, patch: int = PATCH, overlap: int = OVERLAP, extra: int = EXTRA) -> Inference:
+    args = SimpleNamespace(patch_shape=[patch] * 3, patch_overlap=[overlap] * 3, patch_extra_pad=[extra] * 3)
     task = Inference.__new__(Inference)
     task.metadata = get_volume_pad(args, {"shape": tuple(shape)})
     task.patch_shape = torch.tensor(task.metadata["patch_shape"])
-    task.overlap = torch.tensor([OVERLAP] * 3)
+    task.overlap = torch.tensor([overlap] * 3)
     task.world_size = 1
     task.temp_file = tmp / "temp.dat"
     task.cfg = SimpleNamespace(inference=SimpleNamespace(inference_dir=str(tmp)))
@@ -29,12 +29,12 @@ def make_task(shape, tmp: Path) -> Inference:
     return task
 
 
-def cores(task):
+def cores(task, *, patch: int = PATCH, extra: int = EXTRA):
     """(core starts, region) of every patch in the grid, as inference computes them."""
     out = []
     for chunks in product(*task.metadata["axes"]):
-        starts = [int(c[EXTRA]) for c in chunks]
-        region = tuple(slice(max(s, 0), min(s + PATCH, n)) for s, n in zip(starts, task.metadata["shape"]))
+        starts = [int(c[extra]) for c in chunks]
+        region = tuple(slice(max(s, 0), min(s + patch, n)) for s, n in zip(starts, task.metadata["shape"]))
         out.append((starts, region))
     return out
 
@@ -68,6 +68,22 @@ class OverlapLockTests(unittest.TestCase):
                 self.assertEqual(overlap, shared, (sa, sb))
             task.close_overlap_locks()
             task.lock_file.unlink()
+
+    def test_patches_share_a_lock_when_overlap_exceeds_half_patch(self) -> None:
+        for overlap in (8, 10, 12):
+            with self.subTest(overlap=overlap), tempfile.TemporaryDirectory() as tmp:
+                task = make_task((22, 20, 18), Path(tmp), patch=16, overlap=overlap, extra=2)
+                patches = cores(task, patch=16, extra=2)
+                for (sa, ra), (sb, rb) in product(patches, repeat=2):
+                    if sa == sb:
+                        continue
+                    overlaps = all(a.start < b.stop and b.start < a.stop for a, b in zip(ra, rb))
+                    shared = bool(set(task.overlap_lock_keys(sa)) & set(task.overlap_lock_keys(sb)))
+                    if overlaps:
+                        self.assertTrue(shared, (overlap, sa, sb))
+                    self.assertEqual(overlaps, shared, (overlap, sa, sb))
+                task.close_overlap_locks()
+                task.lock_file.unlink()
 
     def test_concurrent_overlapping_adds_are_not_lost(self) -> None:
         # Two processes add every patch of the same grid many times; each voxel must end at the exact count.

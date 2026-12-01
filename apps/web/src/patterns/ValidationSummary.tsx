@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import { Button } from "../ui/Button";
@@ -33,13 +33,16 @@ export function ValidationSummary({
   defaultCollapsed?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  useEffect(() => {
+    if (!valid || !defaultCollapsed) setCollapsed(false);
+  }, [defaultCollapsed, valid]);
   return (
     <Panel
       title={
         <span className={styles.validationHeading}>
           {title}
-          {/* Each item shows its own state; the heading speaks only when every item passed but the whole did not. */}
-          {!valid && items.every((item) => item.valid) ? <Badge tone="danger">Invalid</Badge> : null}
+          {/* Show Invalid in the header when collapsed or when every item passed but the whole did not. */}
+          {!valid && (collapsed || items.every((item) => item.valid)) ? <Badge tone="danger">Invalid</Badge> : null}
         </span>
       }
       actions={

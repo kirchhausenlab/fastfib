@@ -98,6 +98,20 @@ def _cleanup_stale_staging_dirs(library_root: Path, slug: str) -> None:
             pass
 
 
+_SLUG_LOCKS_GUARD = threading.Lock()
+_SLUG_LOCKS: dict[tuple[Path, str], threading.Lock] = {}
+
+
+def _slug_lock(library_root: Path, slug: str) -> threading.Lock:
+    key = (library_root.resolve(), slug)
+    with _SLUG_LOCKS_GUARD:
+        lock = _SLUG_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _SLUG_LOCKS[key] = lock
+        return lock
+
+
 def _replaced_dir(library_root: Path, slug: str) -> Path:
     return library_root / f".{slug}.replaced.{os.getpid()}.{threading.get_ident()}"
 
@@ -105,40 +119,42 @@ def _replaced_dir(library_root: Path, slug: str) -> Path:
 def _recover_replaced_datasets(library_root: Path, slug: str, final_dir: Path) -> None:
     """Undo an overwrite that stopped between its two renames: the old dataset then sits under a
     ``.replaced`` name. It goes back when the dataset is missing; otherwise it is a leftover."""
-    for candidate in sorted(library_root.glob(f".{slug}.replaced.*")):
-        try:
-            if not candidate.is_dir() or candidate.is_symlink():
-                continue
-            if final_dir.exists():
-                shutil.rmtree(candidate)
-            else:
-                candidate.replace(final_dir)
-        except OSError:
-            pass
+    with _slug_lock(library_root, slug):
+        for candidate in sorted(library_root.glob(f".{slug}.replaced.*")):
+            try:
+                if not candidate.is_dir() or candidate.is_symlink():
+                    continue
+                if final_dir.exists():
+                    shutil.rmtree(candidate)
+                else:
+                    candidate.replace(final_dir)
+            except OSError:
+                pass
 
 
 def _install_dataset(staging_dir: Path, final_dir: Path, *, library_root: Path, slug: str, overwrite: bool) -> None:
     """Move the finished conversion to its place. An existing dataset is replaced only on ``overwrite``
     and only when an earlier conversion wrote it; it is renamed aside first, the new one moved in, and
     only then deleted, so a failure at any point leaves a complete dataset."""
-    if not (final_dir.exists() or final_dir.is_symlink()):
-        staging_dir.replace(final_dir)
-        return
-    if not overwrite:
-        raise FileExistsError("Output dataset already exists.")
-    problem = replace_dataset_problem(final_dir)
-    if problem:
-        raise ValueError(problem)
-    old_dir = _replaced_dir(library_root, slug)
-    if old_dir.exists():
-        shutil.rmtree(old_dir)
-    final_dir.replace(old_dir)
-    try:
-        staging_dir.replace(final_dir)
-    except BaseException:
-        old_dir.replace(final_dir)
-        raise
-    shutil.rmtree(old_dir, ignore_errors=True)
+    with _slug_lock(library_root, slug):
+        if not (final_dir.exists() or final_dir.is_symlink()):
+            staging_dir.replace(final_dir)
+            return
+        if not overwrite:
+            raise FileExistsError("Output dataset already exists.")
+        problem = replace_dataset_problem(final_dir)
+        if problem:
+            raise ValueError(problem)
+        old_dir = _replaced_dir(library_root, slug)
+        if old_dir.exists():
+            shutil.rmtree(old_dir)
+        final_dir.replace(old_dir)
+        try:
+            staging_dir.replace(final_dir)
+        except BaseException:
+            old_dir.replace(final_dir)
+            raise
+        shutil.rmtree(old_dir, ignore_errors=True)
 
 
 class _EitherEvent:
@@ -442,11 +458,57 @@ _INTEGER_ACCUMULATORS = {
 }
 
 
+def _downsample_uint64_block(block: np.ndarray) -> np.ndarray:
+    """Exact overflow-free round-half-to-even 2x2x2 mean for uint64 arrays."""
+    out_z = (block.shape[0] + 1) // 2
+    out_y = (block.shape[1] + 1) // 2
+    out_x = (block.shape[2] + 1) // 2
+    out = np.empty((out_z, out_y, out_x), dtype=np.uint64)
+    axis_parts = [
+        [(slice(0, size // 2), 1)] + ([(slice(size // 2, size // 2 + 1), 0)] if size % 2 else [])
+        for size in block.shape
+    ]
+    for parts in product(*axis_parts):
+        region = tuple(index for index, _bits in parts)
+        shift = sum(bits for _index, bits in parts)
+        src_region = tuple(
+            slice(index.start * 2, index.stop * 2) if bits else slice(index.start * 2, index.start * 2 + 1)
+            for index, bits in parts
+        )
+        sub = block[src_region]
+        if sub.size == 0:
+            continue
+        if shift == 0:
+            out[region] = sub
+            continue
+        mask = np.uint64((1 << shift) - 1)
+        u_shift = np.uint64(shift)
+        q_sum = np.zeros(out[region].shape, dtype=np.uint64)
+        r_sum = np.zeros(out[region].shape, dtype=np.uint64)
+        z_range = range(2) if parts[0][1] else range(1)
+        y_range = range(2) if parts[1][1] else range(1)
+        x_range = range(2) if parts[2][1] else range(1)
+        for zoff in z_range:
+            for yoff in y_range:
+                for xoff in x_range:
+                    part = sub[zoff::2, yoff::2, xoff::2]
+                    q_sum += part >> u_shift
+                    r_sum += part & mask
+        quotient = q_sum + (r_sum >> u_shift)
+        remainder = r_sum & mask
+        half = np.uint64(1 << (shift - 1))
+        round_up = (remainder > half) | ((remainder == half) & ((quotient & np.uint64(1)) == np.uint64(1)))
+        out[region] = quotient + round_up.astype(np.uint64)
+    return out
+
+
 def _downsample_image_block(block: np.ndarray, dtype: np.dtype) -> np.ndarray:
     """Mean of each 2x2x2 group (fewer at odd edges), rounded half to even for integer types."""
     dtype = np.dtype(dtype)
     if dtype in _INTEGER_ACCUMULATORS:
         return _downsample_integer_block(block, dtype)
+    if dtype == np.dtype("uint64"):
+        return _downsample_uint64_block(block)
     out_z = (block.shape[0] + 1) // 2
     out_y = (block.shape[1] + 1) // 2
     out_x = (block.shape[2] + 1) // 2
@@ -870,23 +932,29 @@ def convert_dataset(
     stop_event: threading.Event | None = None,
     on_progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
+    keep_failed_staging = _env_flag("FASTFIB_KEEP_FAILED_NEUROGLANCER_STAGING")
     library_root = library_root.resolve()
     library_root.mkdir(parents=True, exist_ok=True)
+
+    slug = request.output_slug.strip()
+    if slug:
+        raw_final = library_root / slug
+        if not raw_final.is_symlink():
+            _recover_replaced_datasets(library_root, slug, raw_final.resolve())
 
     if validation is None:
         validation = validate_conversion_input(request, library_root=library_root, allowed_roots=allowed_roots)
     if not validation.valid:
         raise ValueError("; ".join(validation.reasons))
-    if validation.conflicts and not request.overwrite:
+    final_dir = validation.output_dir
+    _recover_replaced_datasets(library_root, slug, final_dir)
+    if (validation.conflicts or final_dir.exists()) and not request.overwrite:
         raise FileExistsError("Output dataset already exists.")
     if validation.shape_zyx is None:
         raise ValueError("Unable to determine dataset shape.")
 
     settings = merged_conversion_settings(request)
-    slug = request.output_slug.strip()
-    final_dir = validation.output_dir
     _cleanup_stale_staging_dirs(library_root, slug)
-    _recover_replaced_datasets(library_root, slug, final_dir)
     staging_dir = library_root / f".{slug}.converting.{os.getpid()}.{threading.get_ident()}"
     if staging_dir.exists():
         shutil.rmtree(staging_dir)
@@ -991,7 +1059,7 @@ def convert_dataset(
         _install_dataset(staging_dir, final_dir, library_root=library_root, slug=slug, overwrite=request.overwrite)
         return ready_manifest
     except Exception as exc:
-        if _env_flag("FASTFIB_KEEP_FAILED_NEUROGLANCER_STAGING"):
+        if keep_failed_staging:
             failed = dict(manifest)
             failed["status"] = "failed"
             failed["updated_at"] = utc_now_iso()

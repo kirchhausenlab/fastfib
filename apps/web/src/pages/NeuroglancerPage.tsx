@@ -12,7 +12,6 @@ import {
   validateNeuroglancerConversion,
 } from "../api/neuroglancer";
 import type {
-  NeuroglancerBoxInput,
   NeuroglancerConfig,
   NeuroglancerUnreadableDataset,
   NeuroglancerConflict,
@@ -30,6 +29,7 @@ import { AdvancedOptions } from "../patterns/AdvancedOptions";
 import { OverwriteDialog } from "../patterns/OverwriteDialog";
 import { ValidationSummary } from "../patterns/ValidationSummary";
 import { useQueuedSubmit, useValidation } from "../patterns/workflowState";
+import workflowStyles from "../patterns/Workflow.module.css";
 import { Button, IconButton } from "../ui/Button";
 import { Checkbox, Field, NumberInput, SegmentedControl, Select, TextArea, TextInput } from "../ui/Controls";
 import { Dialog } from "../ui/Dialog";
@@ -43,8 +43,10 @@ import styles from "./NeuroglancerPage.module.css";
 const ReactMarkdown = lazy(() => import("react-markdown"));
 import { normalizePathname } from "../lib/paths";
 
-type LayerRow = NeuroglancerLayerInput & { id: string };
-type BoxRow = NeuroglancerBoxInput & { id: string };
+type XyzDraft = { x: string; y: string; z: string };
+type LayerRow = Omit<NeuroglancerLayerInput, "offsetXyz"> & { id: string; offsetXyz: XyzDraft };
+type BoxRow = { id: string; name: string; offsetXyz: XyzDraft; sizeXyz: XyzDraft };
+type InspectedLayer = NeuroglancerValidationResponse["layers"][number];
 type TabKey = "convert" | "library";
 type LibrarySortKey = "name" | "updated";
 /** "fit" fills the preview frame (cropping the image); "full" shows the whole image. */
@@ -59,14 +61,69 @@ type MetadataEditorState = {
   error: string | null;
 };
 
-const DEFAULT_VOXEL: VoxelSizeNm = { x: 1, y: 1, z: 1 };
-const NO_OFFSET: VoxelOffset = { x: 0, y: 0, z: 0 };
+const DEFAULT_VOXEL_DRAFT: XyzDraft = { x: "1", y: "1", z: "1" };
+const NO_OFFSET_DRAFT: XyzDraft = { x: "0", y: "0", z: "0" };
+const DEFAULT_BOX_SIZE_DRAFT: XyzDraft = { x: "1", y: "1", z: "1" };
 const AXES = ["x", "y", "z"] as const;
 const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
 const COLOR = /^#[0-9A-Fa-f]{6}$/;
 const DESCRIPTION_MAX_LENGTH = 10_000;
 // Wait for typing to pause before asking the server for the filtered library.
 const LIBRARY_FILTER_DELAY_MS = 250;
+
+function parseStrictNumber(raw: string): number {
+  const trimmed = raw.trim();
+  if (trimmed === "") return Number.NaN;
+  return Number(trimmed);
+}
+
+function parseXyz(draft: XyzDraft): VoxelOffset {
+  return {
+    x: parseStrictNumber(draft.x),
+    y: parseStrictNumber(draft.y),
+    z: parseStrictNumber(draft.z),
+  };
+}
+
+function findInspectedLayer(
+  layer: LayerRow,
+  index: number,
+  layerCount: number,
+  validation: NeuroglancerValidationResponse | null,
+  validatedById: Record<string, InspectedLayer>,
+): InspectedLayer | undefined {
+  if (!validation) return undefined;
+  return (
+    validatedById[layer.id] ??
+    validation.layers.find((item) => item.sourceDir === layer.sourceDir) ??
+    (validation.layers.length === layerCount ? validation.layers[index] : undefined)
+  );
+}
+
+function boxProblem(
+  box: BoxRow,
+  index: number,
+  existingNames: Set<string>,
+  extent: [number, number, number] | null | undefined,
+): string | null {
+  const boxName = box.name.trim();
+  if (!isSafeName(boxName)) return `Box #${index + 1} has an unsafe name.`;
+  if (existingNames.has(boxName)) return `Box ${boxName}: the name is already used by a layer or another box.`;
+  const parsedOffset = parseXyz(box.offsetXyz);
+  const parsedSize = parseXyz(box.sizeXyz);
+  const offset = AXES.map((axis) => parsedOffset[axis]);
+  const size = AXES.map((axis) => parsedSize[axis]);
+  if (!offset.every((value) => Number.isInteger(value) && value >= 0)) {
+    return `Box ${boxName}: the offset must be whole numbers of voxels, 0 or more.`;
+  }
+  if (!size.every((value) => Number.isInteger(value) && value >= 1)) {
+    return `Box ${boxName}: the size must be whole numbers of voxels, 1 or more.`;
+  }
+  if (extent && size.some((value, axis) => offset[axis] + value > extent[axis])) {
+    return `Box ${boxName}: at ${formatOffset(parsedOffset)} it does not fit inside the first layer (XYZ ${formatShape(extent)}).`;
+  }
+  return null;
+}
 
 type AdvancedSettings = { chunk: string; shard: string; compressor: string; level: string; verify: string };
 
@@ -160,6 +217,7 @@ function cheapConversionError(
   boxes: BoxRow[],
   advancedError: string | null,
   validation: NeuroglancerValidationResponse | null,
+  validatedById: Record<string, InspectedLayer>,
 ): string | null {
   if (!datasetName.trim()) return "Dataset name is required.";
   const outputName = outputSlug.trim();
@@ -169,7 +227,10 @@ function cheapConversionError(
   if (![voxel.x, voxel.y, voxel.z].every((value) => Number.isFinite(value) && value > 0)) {
     return "Voxel size values must all be finite and greater than zero.";
   }
-  const extent = validation?.layers.find((item) => item.sourceDir === layers[0]?.sourceDir)?.xyzShape;
+  const extent =
+    (layers[0] ? findInspectedLayer(layers[0], 0, layers.length, validation, validatedById)?.xyzShape : undefined) ??
+    validation?.xyzShape ??
+    undefined;
   const names = new Set<string>();
   for (const [index, layer] of layers.entries()) {
     const layerName = layer.name.trim();
@@ -178,11 +239,12 @@ function cheapConversionError(
     }
     if (names.has(layerName)) return `Duplicate layer name: ${layerName}.`;
     names.add(layerName);
-    const inspected = validation?.layers.find((item) => item.sourceDir === layer.sourceDir);
+    const inspected = findInspectedLayer(layer, index, layers.length, validation, validatedById);
     if (layer.kind === "segmentation" && inspected && !/^u?int\d+$/.test(inspected.dtype)) {
       return `Layer ${layer.name}: segmentation layers require an integer dtype.`;
     }
-    const offset = [layer.offsetXyz.x, layer.offsetXyz.y, layer.offsetXyz.z];
+    const parsedOffset = parseXyz(layer.offsetXyz);
+    const offset = [parsedOffset.x, parsedOffset.y, parsedOffset.z];
     if (!offset.every((value) => Number.isInteger(value) && value >= 0)) {
       return `Layer ${layer.name}: the offset must be whole numbers of voxels, 0 or more.`;
     }
@@ -195,7 +257,7 @@ function cheapConversionError(
       extent &&
       inspected.xyzShape.some((size, axis) => offset[axis] + size > extent[axis])
     ) {
-      return `Layer ${layer.name}: at ${formatOffset(layer.offsetXyz)} it does not fit inside the first layer (XYZ ${formatShape(extent)}).`;
+      return `Layer ${layer.name}: at ${formatOffset(parsedOffset)} it does not fit inside the first layer (XYZ ${formatShape(extent)}).`;
     }
     const color = layer.color?.trim();
     if (layer.kind === "segmentation" && color && !COLOR.test(color)) {
@@ -203,21 +265,9 @@ function cheapConversionError(
     }
   }
   for (const [index, box] of boxes.entries()) {
-    const boxName = box.name.trim();
-    if (!isSafeName(boxName)) return `Box #${index + 1} has an unsafe name.`;
-    if (names.has(boxName)) return `Box ${boxName}: the name is already used by a layer or another box.`;
-    names.add(boxName);
-    const offset = AXES.map((axis) => box.offsetXyz[axis]);
-    const size = AXES.map((axis) => box.sizeXyz[axis]);
-    if (!offset.every((value) => Number.isInteger(value) && value >= 0)) {
-      return `Box ${boxName}: the offset must be whole numbers of voxels, 0 or more.`;
-    }
-    if (!size.every((value) => Number.isInteger(value) && value >= 1)) {
-      return `Box ${boxName}: the size must be whole numbers of voxels, 1 or more.`;
-    }
-    if (extent && size.some((value, axis) => offset[axis] + value > extent[axis])) {
-      return `Box ${boxName}: at ${formatOffset(box.offsetXyz)} it does not fit inside the first layer (XYZ ${formatShape(extent)}).`;
-    }
+    const error = boxProblem(box, index, names, extent);
+    if (error) return error;
+    names.add(box.name.trim());
   }
   return advancedError;
 }
@@ -248,6 +298,7 @@ export default function NeuroglancerPage() {
   const [activeTab, setActiveTab] = useState<TabKey>("library");
   const [config, setConfig] = useState<NeuroglancerConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
+  const [configAttempt, setConfigAttempt] = useState(0);
   const [libraryRootOverride, setLibraryRootOverride] = useState<string | null>(null);
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   const [datasetName, setDatasetName] = useState("FastFIB dataset");
@@ -256,11 +307,12 @@ export default function NeuroglancerPage() {
   const [outputSlug, setOutputSlug] = useState("fastfib_dataset");
   const [includeTiffs, setIncludeTiffs] = useState(false);
   const [slugTouched, setSlugTouched] = useState(false);
-  const [voxel, setVoxel] = useState<VoxelSizeNm>(DEFAULT_VOXEL);
+  const [voxelDraft, setVoxelDraft] = useState<XyzDraft>(DEFAULT_VOXEL_DRAFT);
   const [layers, setLayers] = useState<LayerRow[]>([
-    { id: "layer_raw", name: "raw", kind: "image", sourceDir: "", offsetXyz: { ...NO_OFFSET }, color: "" },
+    { id: "layer_raw", name: "raw", kind: "image", sourceDir: "", offsetXyz: { ...NO_OFFSET_DRAFT }, color: "" },
   ]);
   const [boxes, setBoxes] = useState<BoxRow[]>([]);
+  const [validatedLayersById, setValidatedLayersById] = useState<Record<string, InspectedLayer>>({});
   const [pickerLayerId, setPickerLayerId] = useState<string | null>(null);
   // Empty until the server's defaults load; converting waits for them.
   const [chunkInput, setChunkInput] = useState("");
@@ -323,9 +375,12 @@ export default function NeuroglancerPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    setConfigError(null);
     fetchNeuroglancerConfig({ signal: controller.signal })
       .then((data) => {
+        if (controller.signal.aborted) return;
         setConfig(data);
+        setConfigError(null);
         applyAdvancedSettings(advancedDefaults(data));
       })
       .catch((error) => {
@@ -333,7 +388,7 @@ export default function NeuroglancerPage() {
         setConfigError(error instanceof Error ? error.message : "Unknown error");
       });
     return () => controller.abort();
-  }, []);
+  }, [configAttempt]);
 
   // A newer request supersedes the one in flight, whose answer is then dropped.
   const refreshLibrary = useCallback(async () => {
@@ -378,6 +433,7 @@ export default function NeuroglancerPage() {
     return () => window.clearTimeout(timer);
   }, [activeTab, isRouteActive, refreshLibrary]);
 
+  const parsedVoxel = useMemo(() => parseXyz(voxelDraft), [voxelDraft]);
   const parsedChunk = useMemo(() => parseShapeInput(chunkInput), [chunkInput]);
   const parsedShard = useMemo(() => parseShapeInput(shardInput), [shardInput]);
   // Without compression the level has no meaning: it is neither shown, checked nor sent.
@@ -392,23 +448,37 @@ export default function NeuroglancerPage() {
     [compressed, config, configError, parsedChunk, parsedCompressorLevel, parsedShard, parsedVerifySamples],
   );
   const formError = useMemo(
-    () => cheapConversionError(datasetName, outputSlug, voxel, layers, boxes, advancedError, validation.data),
-    [advancedError, boxes, datasetName, layers, outputSlug, validation.data, voxel],
+    () =>
+      cheapConversionError(
+        datasetName,
+        outputSlug,
+        parsedVoxel,
+        layers,
+        boxes,
+        advancedError,
+        validation.data,
+        validatedLayersById,
+      ),
+    [advancedError, boxes, datasetName, layers, outputSlug, parsedVoxel, validatedLayersById, validation.data],
   );
 
   const conversionPayload = useCallback(
     (): NeuroglancerConversionPayload => ({
       datasetName,
       outputSlug,
-      voxelSizeNmXyz: voxel,
+      voxelSizeNmXyz: parsedVoxel,
       layers: layers.map(({ name, kind, sourceDir, offsetXyz, color }) => ({
         name,
         kind,
         sourceDir,
-        offsetXyz,
+        offsetXyz: parseXyz(offsetXyz),
         color,
       })),
-      boxes: boxes.map(({ name, offsetXyz, sizeXyz }) => ({ name, offsetXyz, sizeXyz })),
+      boxes: boxes.map(({ name, offsetXyz, sizeXyz }) => ({
+        name,
+        offsetXyz: parseXyz(offsetXyz),
+        sizeXyz: parseXyz(sizeXyz),
+      })),
       libraryRoot: requestLibraryRoot,
       overwrite: false,
       chunkShapeZyx: parsedChunk ?? undefined,
@@ -434,8 +504,8 @@ export default function NeuroglancerPage() {
       parsedCompressorLevel,
       parsedShard,
       parsedVerifySamples,
+      parsedVoxel,
       requestLibraryRoot,
-      voxel,
     ],
   );
 
@@ -445,6 +515,7 @@ export default function NeuroglancerPage() {
 
   const invalidateValidation = () => {
     resetValidation();
+    setValidatedLayersById({});
     setStartError(null);
   };
 
@@ -454,15 +525,30 @@ export default function NeuroglancerPage() {
   );
 
   const runValidation = async () => {
+    setStartError(null);
     if (hasMissingLayerPath) {
+      setValidatedLayersById({});
       failValidation("Choose a source directory for every layer.");
       return;
     }
     if (advancedError) {
+      setValidatedLayersById({});
       failValidation(advancedError);
       return;
     }
-    await runValidationRequest((signal) => validateNeuroglancerConversion(conversionPayload(), { signal }));
+    const submittedLayerIds = layers.map((layer) => layer.id);
+    await runValidationRequest(
+      (signal) => validateNeuroglancerConversion(conversionPayload(), { signal }),
+      (data) => {
+        const nextById: Record<string, InspectedLayer> = {};
+        if (data.layers.length > 0) {
+          for (let i = 0; i < Math.min(submittedLayerIds.length, data.layers.length); i += 1) {
+            nextById[submittedLayerIds[i]] = data.layers[i];
+          }
+        }
+        setValidatedLayersById(nextById);
+      },
+    );
   };
 
   const startConversion = () => {
@@ -566,7 +652,12 @@ export default function NeuroglancerPage() {
 
       {configError ? (
         <Alert tone="danger" role="alert">
-          The conversion defaults could not be loaded, so converting is unavailable: {configError}
+          <div className={workflowStyles.alertWithAction}>
+            <span>The conversion defaults could not be loaded, so converting is unavailable: {configError}</span>
+            <Button variant="secondary" size="compact" onClick={() => setConfigAttempt((n) => n + 1)}>
+              Retry
+            </Button>
+          </div>
         </Alert>
       ) : null}
 
@@ -586,6 +677,7 @@ export default function NeuroglancerPage() {
                       const next = event.target.value;
                       setDatasetName(next);
                       if (!slugTouched) setOutputSlug(slugifyLocal(next));
+                      setStartError(null);
                     }}
                   />
                 </Field>
@@ -599,6 +691,7 @@ export default function NeuroglancerPage() {
                     onChange={(event) => {
                       setSlugTouched(true);
                       setOutputSlug(event.target.value);
+                      setStartError(null);
                     }}
                   />
                 </Field>
@@ -612,12 +705,11 @@ export default function NeuroglancerPage() {
                   >
                     <NumberInput
                       min={0.0001}
-                      step={0.1}
-                      value={voxel[axis]}
+                      step="any"
+                      value={voxelDraft[axis]}
                       onChange={(event) => {
-                        const next = Number.parseFloat(event.target.value);
-                        if (!Number.isFinite(next)) return;
-                        setVoxel((prev) => ({ ...prev, [axis]: next }));
+                        setVoxelDraft((prev) => ({ ...prev, [axis]: event.target.value }));
+                        setStartError(null);
                       }}
                     />
                   </Field>
@@ -632,17 +724,29 @@ export default function NeuroglancerPage() {
                   value={datasetDescription}
                   maxLength={DESCRIPTION_MAX_LENGTH}
                   rows={4}
-                  onChange={(event) => setDatasetDescription(event.target.value)}
+                  onChange={(event) => {
+                    setDatasetDescription(event.target.value);
+                    setStartError(null);
+                  }}
                 />
               </Field>
               <Field label="Hashtags" explanation="Space-separated tags used to organize this dataset in the library.">
-                <TextInput value={datasetHashtags} onChange={(event) => setDatasetHashtags(event.target.value)} />
+                <TextInput
+                  value={datasetHashtags}
+                  onChange={(event) => {
+                    setDatasetHashtags(event.target.value);
+                    setStartError(null);
+                  }}
+                />
               </Field>
               <Checkbox
                 label="Include TIFFs"
                 explanation={`Also copy each layer's source TIFF files, with their names, into ${outputSlug || "<save name>"}_tiff/<layer>/ next to the dataset. Off: no TIFF folder.`}
                 checked={includeTiffs}
-                onChange={(event) => setIncludeTiffs(event.target.checked)}
+                onChange={(event) => {
+                  setIncludeTiffs(event.target.checked);
+                  setStartError(null);
+                }}
               />
             </div>
 
@@ -659,7 +763,7 @@ export default function NeuroglancerPage() {
                         name: `layer_${prev.length + 1}`,
                         kind: "image",
                         sourceDir: "",
-                        offsetXyz: { ...NO_OFFSET },
+                        offsetXyz: { ...NO_OFFSET_DRAFT },
                         color: "",
                       },
                     ]);
@@ -681,6 +785,7 @@ export default function NeuroglancerPage() {
                           setLayers((prev) =>
                             prev.map((item) => (item.id === layer.id ? { ...item, name: next } : item)),
                           );
+                          setStartError(null);
                         }}
                       />
                     </Field>
@@ -692,6 +797,7 @@ export default function NeuroglancerPage() {
                           setLayers((prev) =>
                             prev.map((item) => (item.id === layer.id ? { ...item, kind: next } : item)),
                           );
+                          setStartError(null);
                         }}
                       >
                         <option value="image">image</option>
@@ -731,6 +837,7 @@ export default function NeuroglancerPage() {
                             [next[index - 1], next[index]] = [next[index], next[index - 1]];
                             return next;
                           });
+                          setStartError(null);
                         }}
                       >
                         ↑
@@ -746,6 +853,7 @@ export default function NeuroglancerPage() {
                             [next[index + 1], next[index]] = [next[index], next[index + 1]];
                             return next;
                           });
+                          setStartError(null);
                         }}
                       >
                         ↓
@@ -777,8 +885,7 @@ export default function NeuroglancerPage() {
                             step={1}
                             value={layer.offsetXyz[axis]}
                             onChange={(event) => {
-                              const next = Number.parseFloat(event.target.value);
-                              if (!Number.isFinite(next)) return;
+                              const next = event.target.value;
                               setLayers((prev) =>
                                 prev.map((item) =>
                                   item.id === layer.id
@@ -786,6 +893,7 @@ export default function NeuroglancerPage() {
                                     : item,
                                 ),
                               );
+                              setStartError(null);
                             }}
                           />
                         </Field>
@@ -794,11 +902,12 @@ export default function NeuroglancerPage() {
                         <LayerColorField
                           layerName={layer.name}
                           value={layer.color ?? ""}
-                          onChange={(next) =>
+                          onChange={(next) => {
                             setLayers((prev) =>
                               prev.map((item) => (item.id === layer.id ? { ...item, color: next } : item)),
-                            )
-                          }
+                            );
+                            setStartError(null);
+                          }}
                         />
                       ) : null}
                     </div>
@@ -811,17 +920,18 @@ export default function NeuroglancerPage() {
                 <Tooltip content="Mark a region with a labelled box that holds no data, such as where a crop was cut. It opens in Neuroglancer as an annotation.">
                   <Button
                     variant="secondary"
-                    onClick={() =>
+                    onClick={() => {
                       setBoxes((prev) => [
                         ...prev,
                         {
                           id: createId("box"),
                           name: `box_${prev.length + 1}`,
-                          offsetXyz: { ...NO_OFFSET },
-                          sizeXyz: { x: 1, y: 1, z: 1 },
+                          offsetXyz: { ...NO_OFFSET_DRAFT },
+                          sizeXyz: { ...DEFAULT_BOX_SIZE_DRAFT },
                         },
-                      ])
-                    }
+                      ]);
+                      setStartError(null);
+                    }}
                   >
                     Add box
                   </Button>
@@ -839,6 +949,7 @@ export default function NeuroglancerPage() {
                             setBoxes((prev) =>
                               prev.map((item) => (item.id === box.id ? { ...item, name: next } : item)),
                             );
+                            setStartError(null);
                           }}
                         />
                       </Field>
@@ -860,13 +971,13 @@ export default function NeuroglancerPage() {
                               step={1}
                               value={box[part][axis]}
                               onChange={(event) => {
-                                const next = Number.parseFloat(event.target.value);
-                                if (!Number.isFinite(next)) return;
+                                const next = event.target.value;
                                 setBoxes((prev) =>
                                   prev.map((item) =>
                                     item.id === box.id ? { ...item, [part]: { ...item[part], [axis]: next } } : item,
                                   ),
                                 );
+                                setStartError(null);
                               }}
                             />
                           </Field>
@@ -877,7 +988,10 @@ export default function NeuroglancerPage() {
                         variant="quiet"
                         size="compact"
                         className={styles.boxRemove}
-                        onClick={() => setBoxes((prev) => prev.filter((item) => item.id !== box.id))}
+                        onClick={() => {
+                          setBoxes((prev) => prev.filter((item) => item.id !== box.id));
+                          setStartError(null);
+                        }}
                       >
                         <TrashIcon />
                       </IconButton>
@@ -906,13 +1020,23 @@ export default function NeuroglancerPage() {
                   {validation.error}
                 </Alert>
               ) : null}
-              {validation.data ? <ValidationResult data={validation.data} layers={layers} boxes={boxes} /> : null}
+              {validation.data ? (
+                <ValidationResult
+                  data={validation.data}
+                  layers={layers}
+                  boxes={boxes}
+                  validatedById={validatedLayersById}
+                />
+              ) : null}
             </div>
 
             <AdvancedOptions
               isDefault={advancedIsDefault}
               onRestoreDefaults={() => {
-                if (config) applyAdvancedSettings(advancedDefaults(config));
+                if (config) {
+                  applyAdvancedSettings(advancedDefaults(config));
+                  setStartError(null);
+                }
               }}
             >
               <div className={styles.advancedGrid}>
@@ -920,16 +1044,34 @@ export default function NeuroglancerPage() {
                   label="Chunk ZYX"
                   explanation="Voxel dimensions of each compressed chunk, written in Z, Y, X order."
                 >
-                  <TextInput value={chunkInput} onChange={(event) => setChunkInput(event.target.value)} />
+                  <TextInput
+                    value={chunkInput}
+                    onChange={(event) => {
+                      setChunkInput(event.target.value);
+                      setStartError(null);
+                    }}
+                  />
                 </Field>
                 <Field
                   label="Shard ZYX"
                   explanation="Voxel dimensions grouped into each storage shard, written in Z, Y, X order."
                 >
-                  <TextInput value={shardInput} onChange={(event) => setShardInput(event.target.value)} />
+                  <TextInput
+                    value={shardInput}
+                    onChange={(event) => {
+                      setShardInput(event.target.value);
+                      setStartError(null);
+                    }}
+                  />
                 </Field>
                 <Field label="Compressor" explanation="Compression used for stored voxel chunks.">
-                  <Select value={compressor} onChange={(event) => setCompressor(event.target.value)}>
+                  <Select
+                    value={compressor}
+                    onChange={(event) => {
+                      setCompressor(event.target.value);
+                      setStartError(null);
+                    }}
+                  >
                     <option value="zstd">zstd</option>
                     <option value="none">none</option>
                   </Select>
@@ -943,7 +1085,10 @@ export default function NeuroglancerPage() {
                       min={0}
                       max={9}
                       value={compressorLevel}
-                      onChange={(event) => setCompressorLevel(event.target.value)}
+                      onChange={(event) => {
+                        setCompressorLevel(event.target.value);
+                        setStartError(null);
+                      }}
                     />
                   </Field>
                 ) : null}
@@ -954,7 +1099,10 @@ export default function NeuroglancerPage() {
                   <NumberInput
                     min={0}
                     value={verifySamples}
-                    onChange={(event) => setVerifySamples(event.target.value)}
+                    onChange={(event) => {
+                      setVerifySamples(event.target.value);
+                      setStartError(null);
+                    }}
                   />
                 </Field>
               </div>
@@ -1114,6 +1262,7 @@ export default function NeuroglancerPage() {
         onClose={() => setLibraryPickerOpen(false)}
         onSelect={(path) => {
           setLibraryRootOverride(path === config?.libraryRoot ? null : path);
+          setStartError(null);
           setLibraryPickerOpen(false);
         }}
       />
@@ -1349,6 +1498,7 @@ function DatasetDetail({
               <SegmentedControl
                 value={coverMode}
                 label="Preview image framing"
+                tooltipAlign="right"
                 onChange={onCoverModeChange}
                 options={[
                   { value: "fit", label: "Fit", explanation: "Zoom in so the image fills the frame." },
@@ -1448,19 +1598,34 @@ function ValidationResult({
   data,
   layers,
   boxes,
+  validatedById,
 }: {
   data: NeuroglancerValidationResponse;
   layers: LayerRow[];
   boxes: BoxRow[];
+  validatedById: Record<string, InspectedLayer>;
 }) {
+  const extent =
+    (layers[0] ? findInspectedLayer(layers[0], 0, layers.length, data, validatedById)?.xyzShape : undefined) ??
+    data.xyzShape ??
+    undefined;
+  const layerNames = new Set(layers.map((layer) => layer.name.trim()).filter(Boolean));
+  const seenBoxNames = new Set<string>(layerNames);
+
   return (
     <ValidationSummary
       valid={data.valid}
       title="Conversion validation"
       reasons={data.reasons}
       items={[
-        ...layers.map((layer) => {
-          const inspected = data.layers.find((item) => item.sourceDir === layer.sourceDir);
+        ...layers.map((layer, index) => {
+          const inspected = findInspectedLayer(layer, index, layers.length, data, validatedById);
+          const parsedOffset = parseXyz(layer.offsetXyz);
+          const hasNonZeroOffset =
+            Number.isFinite(parsedOffset.x) &&
+            Number.isFinite(parsedOffset.y) &&
+            Number.isFinite(parsedOffset.z) &&
+            Object.values(parsedOffset).some(Boolean);
           return {
             key: layer.id,
             title: layer.name,
@@ -1470,7 +1635,7 @@ function ValidationResult({
               <>
                 <span>{layer.kind}</span>
                 <span>XYZ {formatShape(inspected.xyzShape)}</span>
-                {Object.values(layer.offsetXyz).some(Boolean) ? <span>at {formatOffset(layer.offsetXyz)}</span> : null}
+                {hasNonZeroOffset ? <span>at {formatOffset(parsedOffset)}</span> : null}
                 <span>{inspected.tifCount} TIFFs</span>
                 <span>{inspected.dtype}</span>
                 {layer.kind === "segmentation" && layer.color?.trim() ? (
@@ -1482,19 +1647,38 @@ function ValidationResult({
             ),
           };
         }),
-        // A box is valid once the server checked it against the extent: it is then in the response.
-        ...boxes.map((box) => ({
-          key: box.id,
-          title: box.name,
-          valid: data.valid && data.boxes.some((item) => item.name === box.name.trim()),
-          meta: (
-            <>
-              <span>box</span>
-              <span>XYZ {formatShape(box.sizeXyz)}</span>
-              <span>at {formatOffset(box.offsetXyz)}</span>
-            </>
-          ),
-        })),
+        // Once sources are valid, boxes are checked locally against the dataset extent so post-validation box edits stay accurate.
+        ...boxes.map((box, index) => {
+          const boxError = data.valid ? boxProblem(box, index, seenBoxNames, extent) : "invalid";
+          const trimmedName = box.name.trim();
+          if (trimmedName) seenBoxNames.add(trimmedName);
+          const parsedSize = parseXyz(box.sizeXyz);
+          const parsedOffset = parseXyz(box.offsetXyz);
+          const validSize = Object.values(parsedSize).every(Number.isFinite);
+          const validOffset = Object.values(parsedOffset).every(Number.isFinite);
+          return {
+            key: box.id,
+            title: box.name,
+            valid: data.valid ? boxError === null : data.boxes.some((item) => item.name === trimmedName),
+            meta: (
+              <>
+                <span>box</span>
+                <span>
+                  XYZ{" "}
+                  {validSize
+                    ? formatShape(parsedSize)
+                    : `${box.sizeXyz.x || "?"} x ${box.sizeXyz.y || "?"} x ${box.sizeXyz.z || "?"}`}
+                </span>
+                <span>
+                  at{" "}
+                  {validOffset
+                    ? formatOffset(parsedOffset)
+                    : `X, Y, Z ${box.offsetXyz.x || "?"}, ${box.offsetXyz.y || "?"}, ${box.offsetXyz.z || "?"}`}
+                </span>
+              </>
+            ),
+          };
+        }),
       ]}
     />
   );

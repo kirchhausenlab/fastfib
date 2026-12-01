@@ -420,9 +420,10 @@ def test_one_detector_explicit_outputs_and_their_ownership(tmp_path):
             tifffile.imread(out / "B" / f"{i:05d}.tif"), tifffile.imread(out / "A" / f"{i:05d}.tif")
         )
 
-    # A folder no alignment run wrote is never replaced, and nothing is replaced without consent.
+    # A non-empty folder no alignment run wrote is never replaced, and nothing is replaced without consent.
     foreign = tmp_path / "foreign"
     foreign.mkdir()
+    (foreign / "other.txt").write_text("foreign")
     with pytest.raises(ValueError, match="not written by an alignment run"):
         align_dataset([folders[0]], tmp_path / "run-x", xy_nm=5, outputs={0: foreign}, overwrite=True)
     with pytest.raises(FileExistsError):

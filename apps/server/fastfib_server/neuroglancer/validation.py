@@ -256,6 +256,9 @@ def _validate_cheap_fields(
     if request.verify_samples is not None and not 0 <= request.verify_samples <= 1000:
         return fail("Verification samples must be between 0 and 1000.")
 
+    raw_output_dir = library_root.resolve() / slug
+    if raw_output_dir.is_symlink():
+        return fail(f"{raw_output_dir} is a symbolic link; a conversion does not replace it.")
     output_dir = _output_dir(library_root, slug)
     try:
         output_dir.relative_to(library_root.resolve())
@@ -372,7 +375,7 @@ def validate_conversion_input(
     ] = []
     for name, kind, source_dir, offset_zyx, color in resolved_layers:
         try:
-            tiff_paths = list_top_level_tiffs_natural(source_dir)
+            tiff_paths = list_top_level_tiffs_natural(source_dir, allowed_roots=allowed_roots)
         except PermissionError:
             return _invalid_result(library_root, slug, f"Layer {name!r}: permission denied while scanning directory.")
         except OSError as exc:
@@ -498,7 +501,7 @@ def rebind_cached_validation(
         if source is None:
             return None
         try:
-            current_paths = list_top_level_tiffs_natural(source_dir)
+            current_paths = list_top_level_tiffs_natural(source_dir, allowed_roots=allowed_roots)
             if current_paths != source.tiff_paths:
                 return None
             if tuple(_file_signature(path) for path in current_paths) != source.file_signatures:

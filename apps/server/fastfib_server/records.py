@@ -120,6 +120,8 @@ def _hand_over(old: Path, root: Path, replaced: set[str]) -> None:
         os.rename(source, receiver)
         for link in others:
             part = link.with_name(link.name + ".part")
+            if part.is_symlink() or part.exists():
+                part.unlink()
             os.symlink(os.path.relpath(receiver, link.parent), part)
             os.replace(part, link)
         with (receiver.parent / MOVED_NOTE).open("a", encoding="utf-8") as note:

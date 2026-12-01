@@ -314,6 +314,17 @@ class TrainingLoopBase:
                     self.save_model(step=current_step)
                     last_saved_step = current_step
             elif self.step % self.train_cfg.save_freq == 0:
+                # Never overwrite last.pt with corrupted weights when a non-finite step occurred between prints.
+                if train_window["bad_event"] or self.world_size > 1:
+                    bad_flag = torch.tensor(
+                        1 if train_window["bad_event"] else 0,
+                        device=self.device,
+                        dtype=torch.int32,
+                    )
+                    if self.world_size > 1 and dist.is_available() and dist.is_initialized():
+                        dist.all_reduce(bad_flag, op=dist.ReduceOp.MAX)
+                    if int(bad_flag.item()) > 0:
+                        self._stop_on_bad_event()
                 self.save_model(step=current_step)
                 last_saved_step = current_step
 

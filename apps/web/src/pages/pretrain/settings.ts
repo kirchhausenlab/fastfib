@@ -127,8 +127,10 @@ export function toSettings(
     lambda_zero_consistency: number(form.zeroConsistency, "Zero-consistency weight", { min: 0, exclusive: false }),
     sigma_ramp_steps: integer(form.sigmaRamp, "Sigma ramp steps", 0),
   };
-  if (!base) values.base_steps = Number(form.baseSteps) || MIN_STAGE_STEPS;
-  if (!deblur) values.deblur_steps = Number(form.deblurSteps) || MIN_STAGE_STEPS;
+  const warmup = typeof values.warmup_steps === "number" ? values.warmup_steps : 0;
+  const sigmaRamp = typeof values.sigma_ramp_steps === "number" ? values.sigma_ramp_steps : 0;
+  if (!base) values.base_steps = Math.max(MIN_STAGE_STEPS, warmup + 1);
+  if (!deblur) values.deblur_steps = Math.max(MIN_STAGE_STEPS, warmup + 1, sigmaRamp + 1);
   const problem = Object.values(values).find((value): value is string => typeof value === "string");
   if (problem) return { error: problem };
 

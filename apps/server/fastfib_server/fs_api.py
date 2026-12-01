@@ -246,6 +246,20 @@ def fs_list(
 
     if sort_order == "asc":
         page_items = [dict(item) for item in items_sorted[start:end]]
+    elif sort_key == "mtime":
+        # Keep entries whose mtime could not be read (mtimeMs None) last in descending order too.
+        known_count = total
+        while known_count > 0 and items_sorted[known_count - 1].get("mtimeMs") is None:
+            known_count -= 1
+        page_items = []
+        if start < known_count:
+            known_end = min(end, known_count)
+            start_desc = max(0, known_count - known_end)
+            end_desc = known_count - start
+            page_items.extend(dict(item) for item in reversed(items_sorted[start_desc:end_desc]))
+        if end > known_count:
+            none_start = max(start, known_count)
+            page_items.extend(dict(item) for item in items_sorted[none_start:end])
     else:
         # Avoid reversing the full list for large directories.
         start_desc = max(0, total - end)

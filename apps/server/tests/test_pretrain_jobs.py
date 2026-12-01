@@ -148,11 +148,20 @@ class PretrainJobTests(unittest.TestCase):
     def test_an_existing_folder_needs_consent_and_must_be_a_pretrain_run(self) -> None:
         folder = self.root / "save" / "my_model"
         folder.mkdir()
-        conflict = self.start()
-        self.assertEqual(conflict.status_code, 409)
-        refused = self.start(overwrite=True)
-        self.assertIn("not a Pretrain run folder", refused.detail)
+        # Empty folder is replaceable: asks 409 without overwrite, succeeds with overwrite.
+        self.assertEqual(self.start().status_code, 409)
+        self.assertEqual(self.start(overwrite=True).status_code, 200)
+        # Non-empty foreign folder is refused before any 409 overwrite prompt.
+        (folder / "notes.txt").write_text("unrelated")
+        refused_no_overwrite = self.start()
+        self.assertEqual(refused_no_overwrite.status_code, 400)
+        self.assertIn("not a Pretrain run folder", refused_no_overwrite.detail)
+        refused_overwrite = self.start(overwrite=True)
+        self.assertEqual(refused_overwrite.status_code, 400)
+        self.assertIn("not a Pretrain run folder", refused_overwrite.detail)
+        # Once it carries pretrain_config.yaml, it asks 409 then succeeds on overwrite.
         (folder / "pretrain_config.yaml").write_text("x: 1\n")
+        self.assertEqual(self.start().status_code, 409)
         self.assertEqual(self.start(overwrite=True).status_code, 200)
 
     def test_config_carries_the_job(self) -> None:

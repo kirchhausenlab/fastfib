@@ -184,6 +184,33 @@ class WebDatasetDataloaderTests(unittest.TestCase):
             self.assertEqual(len(order), 240)
             self.assertTrue(all(0 <= idx < 50 for idx in order))
 
+    def test_deterministic_resampled_shard_list_is_reproducible(self) -> None:
+        from fastfib.data.dataset import make_webdataset
+
+        urls = [f"shard_{i:02d}.tar" for i in range(8)]
+        ds_a = make_webdataset(urls=urls, transform=None, shardshuffle=False, seed=123, resampled=True)
+        ds_b = make_webdataset(urls=urls, transform=None, shardshuffle=False, seed=123, resampled=True)
+        shard_list_a = ds_a.pipeline[0]
+        shard_list_b = ds_b.pipeline[0]
+        self.assertTrue(shard_list_a.deterministic)
+        self.assertEqual(shard_list_a.seed, 123)
+        seq_a = [item["url"] for _, item in zip(range(20), shard_list_a)]
+        seq_b = [item["url"] for _, item in zip(range(20), shard_list_b)]
+        self.assertEqual(seq_a, seq_b)
+
+    def test_set_global_seed_varies_by_rank(self) -> None:
+        import random
+        import torch
+        from fastfib.ddp.utils import set_global_seed
+
+        set_global_seed(42, rank=0)
+        r0 = (torch.rand(4).tolist(), np.random.rand(4).tolist(), [random.random() for _ in range(4)])
+        set_global_seed(42, rank=1)
+        r1 = (torch.rand(4).tolist(), np.random.rand(4).tolist(), [random.random() for _ in range(4)])
+        self.assertNotEqual(r0[0], r1[0])
+        self.assertNotEqual(r0[1], r1[1])
+        self.assertNotEqual(r0[2], r1[2])
+
 
 if __name__ == "__main__":
     unittest.main()

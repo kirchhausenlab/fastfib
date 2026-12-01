@@ -58,7 +58,7 @@ def resolve_served_file(library_root: Path, dataset_id: str, path: str) -> Path:
         raise HTTPException(status_code=404, detail="Unknown dataset.")
     if "\x00" in path:
         raise HTTPException(status_code=400, detail="Invalid path.")
-    root = zarr_root(dataset_dir)
+    root = zarr_root(dataset_dir).resolve()
     requested = (root / path).resolve()
     try:
         requested.relative_to(root)
@@ -66,7 +66,11 @@ def resolve_served_file(library_root: Path, dataset_id: str, path: str) -> Path:
         raise HTTPException(status_code=404, detail="Path not found.") from exc
 
     if requested.is_dir():
-        requested = requested / "zarr.json"
+        requested = (requested / "zarr.json").resolve()
+        try:
+            requested.relative_to(root)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Path not found.") from exc
     if not requested.is_file():
         raise HTTPException(status_code=404, detail="Path not found.")
     return requested
@@ -115,9 +119,10 @@ def serve_dataset_file(library_root: Path, dataset_id: str, path: str, request: 
         return Response(status_code=204, headers=cors_headers())
 
     file_path = resolve_served_file(library_root, dataset_id, path)
+    root = zarr_root(dataset_dir_for_slug(library_root, dataset_id)).resolve()
     size = file_path.stat().st_size
     headers = file_headers(file_path, size)
-    if path.startswith(f"{METADATA_DIR}/cover/"):
+    if file_path.relative_to(root).as_posix().startswith(f"{METADATA_DIR}/cover/"):
         # Covers can be rebuilt in place; revalidate them instead of reusing a heuristically cached copy.
         headers["Cache-Control"] = "no-cache"
     media_type = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"

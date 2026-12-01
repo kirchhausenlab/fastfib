@@ -47,7 +47,8 @@ function parseNumber(
   maximum?: number,
   minimumExclusive = false,
 ): number | null {
-  const parsed = Number(value);
+  const trimmed = value.trim();
+  const parsed = trimmed === "" ? Number.NaN : Number(trimmed);
   const belowMinimum = minimum !== undefined && (minimumExclusive ? parsed <= minimum : parsed < minimum);
   if (!Number.isFinite(parsed) || belowMinimum || (maximum !== undefined && parsed > maximum)) {
     const range =
@@ -179,8 +180,10 @@ export default function AlignPage() {
     }
     // The window quantiles are shown, and used, only for 16-bit input.
     const quantileSource = inputBits.includes(16) ? form : DEFAULT_ALIGN_FORM;
-    const windowLower = Number(quantileSource.windowLower.trim());
-    const windowUpper = Number(quantileSource.windowUpper.trim());
+    const lowerText = quantileSource.windowLower.trim();
+    const upperText = quantileSource.windowUpper.trim();
+    const windowLower = lowerText === "" ? Number.NaN : Number(lowerText);
+    const windowUpper = upperText === "" ? Number.NaN : Number(upperText);
     if (!(
       Number.isFinite(windowLower) &&
       Number.isFinite(windowUpper) &&
@@ -352,7 +355,10 @@ export default function AlignPage() {
                         value: (primary ? primaryOutputNames : secondaryOutputNames)[idx] ?? "",
                         label: `Set ${idx + 1} ${role} detector output folder`,
                         disabled: runBusy,
-                        onChange: (value: string) => setName((prev) => replace(prev, value)),
+                        onChange: (value: string) => {
+                          setName((prev) => replace(prev, value));
+                          setRunError(null);
+                        },
                       },
                     ];
                   }),
@@ -406,6 +412,7 @@ export default function AlignPage() {
         onClose={() => setSaveDirPickerOpen(false)}
         onSelect={(path) => {
           setSaveDir(path);
+          setRunError(null);
           setSaveDirPickerOpen(false);
         }}
       />

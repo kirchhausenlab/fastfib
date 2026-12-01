@@ -19,6 +19,7 @@ export default function NeuroglancerViewerPage() {
 
   useEffect(() => {
     let disposed = false;
+    let rafId: number | null = null;
     // Neuroglancer's viewer and hash binding come from its unstable modules, which export no usable types.
     /* eslint-disable @typescript-eslint/no-explicit-any */
     let viewer: any = null;
@@ -70,7 +71,10 @@ export default function NeuroglancerViewerPage() {
           viewer.sidePanelManager?.reset?.();
         }
 
-        window.requestAnimationFrame(() => {
+        if (disposed) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          if (disposed) return;
           viewer?.display?.resizeCallback?.();
           viewer?.display?.scheduleRedraw?.();
         });
@@ -83,6 +87,7 @@ export default function NeuroglancerViewerPage() {
     void startViewer();
     return () => {
       disposed = true;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       document.documentElement.classList.remove("fastfibNeuroglancerRoot");
       document.body.classList.remove("fastfibNeuroglancerBody");
       try {

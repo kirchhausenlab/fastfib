@@ -42,7 +42,10 @@ export default function TopNav({
           ))}
           {/* Not part of the usual workflow: set apart after a divider. */}
           <span className={styles.navDivider} aria-hidden="true" />
-          <Tooltip content="Train a new model from scratch. Not part of the usual workflow; most data only needs Denoise.">
+          <Tooltip
+            placement="bottom"
+            content="Train a new model from scratch. Not part of the usual workflow; most data only needs Denoise."
+          >
             <NavLink to="/pretrain" className={({ isActive }) => cx(styles.navLink, isActive && styles.navLinkActive)}>
               Pretrain
             </NavLink>

@@ -245,12 +245,25 @@ class PreprocessEndpointsTests(unittest.TestCase):
         self.assertIn("avoid an accidental full-resolution scan", job.error or "")
 
     def test_bbox_job_automatically_uses_reduced_pages(self) -> None:
+        class FakeAsyncResult:
+            def __init__(self, value) -> None:
+                self._value = value
+
+            def ready(self) -> bool:
+                return True
+
+            def wait(self, timeout=None) -> None:
+                _ = timeout
+
+            def get(self):
+                return self._value
+
         class FakePool:
             def __init__(self, *, initializer, initargs, **_: object) -> None:
                 initializer(*initargs)
 
-            def imap(self, fn, iterable, chunksize=1):
-                return [fn(value) for value in iterable]
+            def apply_async(self, fn, args=()):
+                return FakeAsyncResult(fn(*args))
 
             def close(self) -> None:
                 return None

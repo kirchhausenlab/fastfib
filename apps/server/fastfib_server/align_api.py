@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -72,8 +73,17 @@ def validate_align_datasets_endpoint(payload: ValidateAlignDatasetsRequest) -> d
                 consumer=payload.consumer,
             )
             pair_reasons.extend(str(reason) for reason in result.get("reasons", []) if reason)
-            if primary == secondary:
-                pair_reasons.append("The two detector directories must be different.")
+            if secondary:
+                datasets_meta = list(result.get("datasets") or [])
+                resolved_primary = datasets_meta[0].get("resolvedPath") if len(datasets_meta) > 0 else None
+                resolved_secondary = datasets_meta[1].get("resolvedPath") if len(datasets_meta) > 1 else None
+                same_dir = (
+                    resolved_primary == resolved_secondary
+                    if resolved_primary and resolved_secondary
+                    else Path(primary).resolve() == Path(secondary).resolve()
+                )
+                if same_dir:
+                    pair_reasons.append("The two detector directories must be different.")
 
         pair_valid = bool(result.get("valid")) and not pair_reasons
         datasets = list(result.get("datasets") or [])

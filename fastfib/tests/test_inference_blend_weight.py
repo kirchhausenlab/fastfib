@@ -48,6 +48,12 @@ class BlendWeightTests(unittest.TestCase):
             with self.subTest(shape=shape):
                 np.testing.assert_allclose(blend_weight(shape, 16, 4, 2), 1.0, atol=1e-5)
 
+    def test_every_voxel_gets_full_weight_when_overlap_exceeds_half_patch(self) -> None:
+        for overlap in (8, 10, 12):
+            for shape in [(7, 9, 11), (19, 25, 24), (30, 17, 16)]:
+                with self.subTest(overlap=overlap, shape=shape):
+                    np.testing.assert_allclose(blend_weight(shape, 16, overlap, 2), 1.0, atol=1e-5)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from pathlib import Path
 from typing import Any, Literal
 
@@ -17,6 +18,19 @@ from fastfib_server.neuroglancer.manifest import (
 
 SortKey = Literal["created", "updated", "name", "status"]
 SortOrder = Literal["asc", "desc"]
+
+_MANIFEST_LOCKS_GUARD = threading.Lock()
+_MANIFEST_LOCKS: dict[Path, threading.Lock] = {}
+
+
+def _manifest_lock(path: Path) -> threading.Lock:
+    key = path.resolve()
+    with _MANIFEST_LOCKS_GUARD:
+        lock = _MANIFEST_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _MANIFEST_LOCKS[key] = lock
+        return lock
 
 
 def dataset_dir_for_slug(library_root: Path, dataset_id: str) -> Path:
@@ -41,19 +55,23 @@ def load_dataset_manifest(library_root: Path, dataset_id: str) -> dict[str, Any]
 
 
 def update_dataset_hashtags(library_root: Path, dataset_id: str, hashtags: list[str]) -> dict[str, Any]:
-    path, manifest = _read_dataset_manifest(library_root, dataset_id)
-    manifest["hashtags"] = normalize_hashtags(hashtags)
-    manifest["updated_at"] = utc_now_iso()
-    write_manifest(path, manifest)
-    return {**manifest, "voxel_hashtag": voxel_hashtag(manifest)}
+    path = manifest_path(dataset_dir_for_slug(library_root, dataset_id))
+    with _manifest_lock(path):
+        path, manifest = _read_dataset_manifest(library_root, dataset_id)
+        manifest["hashtags"] = normalize_hashtags(hashtags)
+        manifest["updated_at"] = utc_now_iso()
+        write_manifest(path, manifest)
+        return {**manifest, "voxel_hashtag": voxel_hashtag(manifest)}
 
 
 def update_dataset_description(library_root: Path, dataset_id: str, description: str) -> dict[str, Any]:
-    path, manifest = _read_dataset_manifest(library_root, dataset_id)
-    manifest["description"] = normalize_description(description)
-    manifest["updated_at"] = utc_now_iso()
-    write_manifest(path, manifest)
-    return {**manifest, "voxel_hashtag": voxel_hashtag(manifest)}
+    path = manifest_path(dataset_dir_for_slug(library_root, dataset_id))
+    with _manifest_lock(path):
+        path, manifest = _read_dataset_manifest(library_root, dataset_id)
+        manifest["description"] = normalize_description(description)
+        manifest["updated_at"] = utc_now_iso()
+        write_manifest(path, manifest)
+        return {**manifest, "voxel_hashtag": voxel_hashtag(manifest)}
 
 
 def _dataset_name(manifest: dict[str, Any]) -> str:

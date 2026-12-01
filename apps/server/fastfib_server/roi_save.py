@@ -9,7 +9,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Sequence
 
 import numpy as np
 from scipy import ndimage
@@ -61,6 +61,9 @@ class DatasetSavePlan:
     source_compression: int | None
     source_predictor: int | None
     source_is_uncompressed: bool
+    source_page_count: int
+    source_has_extra_metadata: bool
+    copy_metadata_risky: bool
     first_dtype: np.dtype
     write_options: dict[str, Any]
 
@@ -143,6 +146,18 @@ def _predictor_from_page(page: tifffile.TiffPage) -> int | None:
     return None
 
 
+def _has_non_default_metadata(page: tifffile.TiffPage) -> bool:
+    """Whether ``page`` carries resolution or extra tags beyond tifffile's own default writer output."""
+    resolution, unit = _resolution_from_page(page)
+    if resolution not in (None, ((1, 1), (1, 1))) or unit not in (None, 1):
+        return True
+    for code, _dtype, _count, value, _writeonce in _build_risky_extratags(page):
+        if code == 270 and isinstance(value, str) and value.startswith('{"shape":'):
+            continue
+        return True
+    return False
+
+
 def _compression_from_page(page: tifffile.TiffPage) -> tuple[int | None, int | None]:
     """The source page's Compression and Predictor tag values (None when absent or unreadable), for roi.txt."""
     tag = page.tags.get("Compression")
@@ -197,6 +212,7 @@ def build_save_plans(
     round_down_shapes: bool,
     copy_metadata_risky: bool,
     mask_cval: MaskCval = None,
+    allowed_roots: Sequence[Path] | None = None,
 ) -> list[DatasetSavePlan]:
     datasets = list(datasets)
     problem = outputs_overlap_problem(
@@ -208,12 +224,13 @@ def build_save_plans(
     plans: list[DatasetSavePlan] = []
     output_dirs: set[Path] = set()
     for source_dir, save_to in datasets:
-        tiffs = list_top_level_tiffs(source_dir)
+        tiffs = list_top_level_tiffs(source_dir, allowed_roots=allowed_roots)
         if not tiffs:
             raise ValueError(f"Dataset directory contains no .tif/.tiff files: {source_dir}")
 
         with tifffile.TiffFile(tiffs[0]) as tif:
             page = tif.pages[0]
+            source_page_count = len(tif.pages)
             shape = tuple(int(x) for x in page.shape)
             if len(shape) == 3:
                 first_shape2d = (shape[-2], shape[-1])
@@ -226,6 +243,7 @@ def build_save_plans(
             )
 
             # Keep default tifffile writer settings to match reference save behavior.
+            source_has_extra_metadata = _has_non_default_metadata(page)
             write_options: dict[str, Any] = {}
             if copy_metadata_risky:
                 resolution, unit = _resolution_from_page(page)
@@ -275,6 +293,9 @@ def build_save_plans(
                 source_compression=source_compression,
                 source_predictor=source_predictor,
                 source_is_uncompressed=source_is_uncompressed,
+                source_page_count=source_page_count,
+                source_has_extra_metadata=source_has_extra_metadata,
+                copy_metadata_risky=bool(copy_metadata_risky),
                 first_dtype=first_dtype,
                 write_options=write_options,
             )
@@ -434,6 +455,8 @@ def _prepare_datasets(
                     and int(mask_cval) == mapping.mask_value
                     and is_full_roi_no_pad
                     and plan.source_is_uncompressed
+                    and plan.source_page_count == 1
+                    and (plan.copy_metadata_risky or not plan.source_has_extra_metadata)
                     and canonical is None
                 ),
             )
@@ -607,6 +630,8 @@ def save_roi_fast(
     on_progress: Callable[[int, int, Path], None] | None = None,
     # on_stage(text): a step before the slices are written, such as measuring the window.
     on_stage: Callable[[str], None] | None = None,
+    # on_before_replace(): invoked right before existing outputs are replaced (after checks and window).
+    on_before_replace: Callable[[], None] | None = None,
     max_workers: int | None = None,
 ) -> RoiSaveResult:
     if not plans:
@@ -648,7 +673,11 @@ def save_roi_fast(
         interpolate_x=interpolate_x,
         interpolate_y=interpolate_y,
     )
-    # Only now is an existing output replaced: a failed check or window above leaves it untouched.
+    if stop_event.is_set():
+        return RoiSaveResult(workers=0, conversions=[ds.mapping.to_dict() for ds in prepared])
+    # Only now are existing records and outputs replaced: a failed check or window above leaves them untouched.
+    if on_before_replace is not None:
+        on_before_replace()
     _make_output_dirs(plans, overwrite=overwrite)
     if n_indices <= 0:
         return RoiSaveResult(workers=0, conversions=[ds.mapping.to_dict() for ds in prepared])
@@ -679,7 +708,30 @@ def save_roi_fast(
                 return
             src_path = ds.plan.tiff_paths[index]
             dst_path = ds.plan.output_dir / src_path.name
-            if ds.can_copy:
+            can_copy_slice = ds.can_copy
+            if can_copy_slice and index > 0:
+                with tifffile.TiffFile(src_path) as tif:
+                    page = tif.pages[0]
+                    shape = tuple(int(x) for x in page.shape)
+                    slice_shape2d = (shape[-2], shape[-1]) if len(shape) == 3 else (shape[0], shape[1])
+                    slice_dtype = np.dtype(page.dtype)
+                    if slice_shape2d != ds.plan.first_shape2d:
+                        raise ValueError(
+                            f"Unexpected TIFF shape {slice_shape2d} (expected {ds.plan.first_shape2d}) for {src_path}"
+                        )
+                    if slice_dtype != ds.expected_dtype:
+                        raise ValueError(
+                            f"Unexpected TIFF dtype {slice_dtype} (expected {ds.expected_dtype}) for {src_path}"
+                        )
+                    slice_comp, _ = _compression_from_page(page)
+                    slice_has_extra = False if ds.plan.copy_metadata_risky else _has_non_default_metadata(page)
+                    can_copy_slice = (
+                        len(tif.pages) == 1
+                        and slice_comp is not None
+                        and slice_comp == int(tifffile.COMPRESSION.NONE)
+                        and not slice_has_extra
+                    )
+            if can_copy_slice:
                 # Always a copy, never a hard link: editing the saved file must not edit the source.
                 # Its times are the source's; its permissions are those of a new file (the umask), not the source's.
                 shutil.copyfile(src_path, dst_path)

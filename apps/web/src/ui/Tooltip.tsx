@@ -4,15 +4,22 @@ import type { ReactElement } from "react";
 import { cx } from "../lib/cx";
 import styles from "./Tooltip.module.css";
 
+export type TooltipPlacement = "top" | "bottom";
+export type TooltipAlign = "left" | "right";
+
 export function Tooltip({
   content,
   children,
   block = false,
+  placement = "top",
+  align = "left",
   className,
 }: {
   content: string;
   children: ReactElement<{ "aria-describedby"?: string }>;
   block?: boolean;
+  placement?: TooltipPlacement;
+  align?: TooltipAlign;
   className?: string;
 }) {
   const id = useId();
@@ -23,14 +30,30 @@ export function Tooltip({
   return (
     <Root className={cx(styles.anchor, block ? styles.block : styles.inline, className)}>
       {trigger}
-      <TooltipBubble id={id}>{content}</TooltipBubble>
+      <TooltipBubble id={id} placement={placement} align={align}>
+        {content}
+      </TooltipBubble>
     </Root>
   );
 }
 
-export function TooltipBubble({ id, children }: { id: string; children: string }) {
+export function TooltipBubble({
+  id,
+  placement = "top",
+  align = "left",
+  children,
+}: {
+  id: string;
+  placement?: TooltipPlacement;
+  align?: TooltipAlign;
+  children: string;
+}) {
   return (
-    <span id={id} role="tooltip" className={styles.bubble}>
+    <span
+      id={id}
+      role="tooltip"
+      className={cx(styles.bubble, placement === "bottom" && styles.bottom, align === "right" && styles.alignRight)}
+    >
       {children}
     </span>
   );

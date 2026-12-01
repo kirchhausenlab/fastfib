@@ -94,10 +94,8 @@ export default function AlignPage() {
   const setRunError = queue.setError;
 
   const validationPassed = Boolean(validation.data?.valid);
-  // A valid run has a secondary detector in every set or in none.
   const paired = Boolean(validation.data?.pairs.every((pair) => pair.secondary));
   const inputBits = (validation.data?.pairs ?? []).map((pair) => (pair.primary?.dtype === "uint16" ? 16 : 8) as 8 | 16);
-  // Outputs go next to the inputs unless a save directory is chosen for this validated set.
   const { saveDir: effectiveSaveDir, setSaveDir } = useSaveDirectory(
     validation.data,
     validation.data?.valid
@@ -178,7 +176,6 @@ export default function AlignPage() {
       setRunError(gpuIndices);
       return null;
     }
-    // The window quantiles are shown, and used, only for 16-bit input.
     const quantileSource = inputBits.includes(16) ? form : DEFAULT_ALIGN_FORM;
     const lowerText = quantileSource.windowLower.trim();
     const upperText = quantileSource.windowUpper.trim();
@@ -207,7 +204,6 @@ export default function AlignPage() {
     const runPairs: AlignPayload["pairs"] = [];
     for (const [idx, validatedPair] of validation.data.pairs.entries()) {
       const names: Record<"primary" | "secondary", string | undefined> = { primary: undefined, secondary: undefined };
-      // Every detector of the set is saved.
       for (const role of ["primary", "secondary"] as const) {
         if (role === "secondary" && !validatedPair.secondary) continue;
         const name = (role === "primary" ? primaryOutputNames[idx] : secondaryOutputNames[idx])?.trim() ?? "";
@@ -235,7 +231,6 @@ export default function AlignPage() {
       options: {
         xyNm,
         zNm: thickness,
-        // "On XY" is the whole correction within slices: deformations, their fine fit and the band correction.
         deformations: form.onXy,
         fineFit: form.onXy && form.fineFit,
         bandCorrection: form.onXy && form.bandCorrection,

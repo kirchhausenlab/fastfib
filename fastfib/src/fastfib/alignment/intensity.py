@@ -1,11 +1,3 @@
-"""Bit depth of the alignment's input and output.
-
-The measuring code works on uint8 planes with 255 as "no data". 16-bit input (uint16, 65535 =
-no data) is measured on an 8-bit version made with the stack's intensity window
-(``measuring_copy``) and rendered from the 16-bit originals. Output is 8-bit (0–254, 255 = no
-data) or 16-bit (0–65534, 65535 = no data); 8-bit input saved as 16-bit is stored ×257.
-"""
-
 from __future__ import annotations
 
 import math
@@ -23,10 +15,6 @@ def bits_of(dtype):
 
 
 def window_of(stack_paths, quantiles=DEFAULT_QUANTILES, workers=8, read=None):
-    """(lo, hi) of a uint16 stack: the quantiles of its valid pixels (≠ 65535), from an exact histogram.
-
-    The quantile ``q`` is the smallest value whose cumulative count reaches ``q`` of the valid pixels.
-    """
     import tifffile
 
     read = read or tifffile.imread
@@ -57,7 +45,6 @@ def window_of(stack_paths, quantiles=DEFAULT_QUANTILES, workers=8, read=None):
 
 
 def measuring_copy(image, window):
-    """The 8-bit plane the measuring code sees for a uint16 plane: the window stretched to 0–254, 255 = no data."""
     lo, hi = window
     values = (image.astype(np.float64) - lo) * (254.0 / (hi - lo))
     out = np.clip(np.rint(values), 0, 254).astype(np.uint8)
@@ -67,12 +54,6 @@ def measuring_copy(image, window):
 
 @dataclass(frozen=True)
 class Coding:
-    """How rendered values (input units) become a saved plane.
-
-    Integer output: ``clip(rint((values − offset) · scale), 0, top)``, ``missing`` where invalid — one
-    rounding. Float output (``dtype`` float32): the values themselves, NaN where invalid.
-    """
-
     dtype: str
     offset: float = 0.0
     scale: float = 1.0
@@ -81,7 +62,6 @@ class Coding:
 
 
 def coding(input_bits, bits, window=None):
-    """The coding of a saved plane of ``bits`` from ``input_bits`` input (``window`` for 16 → 8)."""
     if input_bits == 8 and bits == 8:
         return Coding("uint8", top=254, missing=255)
     if input_bits == 8:
@@ -95,12 +75,10 @@ def coding(input_bits, bits, window=None):
 
 
 def intermediate_coding(input_bits):
-    """The "On Z" intermediate stack, keeping fractions: uint16 ×257 for 8-bit input, float32 (NaN = no data) for 16-bit."""
     return coding(8, 16) if input_bits == 8 else Coding("float32")
 
 
 def apply(code, values, valid):
-    """``values`` (float64, overwritten) and ``valid`` → the plane coded by ``code``."""
     if code.dtype == "float32":
         out = values.astype(np.float32)
         out[~valid] = np.nan
@@ -117,12 +95,10 @@ def apply(code, values, valid):
 
 
 def encode_intermediate(values, valid, input_bits):
-    """The "On Z" intermediate plane of ``values``; see ``intermediate_coding``."""
     return apply(intermediate_coding(input_bits), np.array(values, dtype=np.float64), valid)
 
 
 def decode_intermediate(plane, input_bits):
-    """(values in input units, valid) of an intermediate plane; any other type is refused."""
     expected = intermediate_coding(input_bits).dtype
     if plane.dtype != np.dtype(expected):
         raise ValueError(f"Expected a {expected} intermediate plane for {input_bits}-bit input, not {plane.dtype}")
@@ -134,7 +110,6 @@ def decode_intermediate(plane, input_bits):
 
 
 def is_outside(plane):
-    """No-data pixels of a stored plane: the type maximum, or NaN for float."""
     if np.issubdtype(plane.dtype, np.floating):
         return ~np.isfinite(plane)
     return plane == np.iinfo(plane.dtype).max

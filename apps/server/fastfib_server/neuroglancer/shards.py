@@ -1,17 +1,3 @@
-"""Whole-shard writer for the sharded Zarr v3 arrays of a conversion.
-
-zarr-python encodes the inner chunks of a shard one after another on its event loop, which held
-conversion to about 240 MiB/s however many threads wrote. This writer encodes the inner chunks
-of many shards in parallel with the same codec (numcodecs Blosc) and writes each shard file once.
-
-The files are the ones zarr-python writes for the same data: inner chunks in Morton order, padded
-with the fill value at the array edge, chunks equal to the fill value left out (zarr-python's
-``write_empty_chunks=False`` default), the index at the end as little-endian uint64
-(offset, length) pairs followed by its CRC32C, and no file for a shard with no stored chunk.
-The array and its ``zarr.json`` are still created by zarr-python; the writer accepts only the
-codec layout conversion creates and fails on any other.
-"""
-
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -30,8 +16,6 @@ _BLOSC_SHUFFLE = {BloscShuffle.noshuffle: 0, BloscShuffle.shuffle: 1, BloscShuff
 
 
 class ShardWriter:
-    """Writes whole Z-slabs of one sharded array; each call owns the shards it writes."""
-
     def __init__(self, array, array_dir: Path, executor: ThreadPoolExecutor) -> None:
         metadata = array.metadata
         if len(metadata.codecs) != 1 or not isinstance(metadata.codecs[0], ShardingCodec):
@@ -64,7 +48,6 @@ class ShardWriter:
                 typesize=blosc.typesize,
             )
         self._dtype = np.dtype(array.dtype)
-        # The bytes codec stores multi-byte values in this byte order.
         endian = inner[0].endian
         self._stored_dtype = (
             self._dtype.newbyteorder("<" if endian is None or endian.value == "little" else ">")
@@ -82,8 +65,6 @@ class ShardWriter:
         self._executor = executor
 
     def _is_fill(self, chunk: np.ndarray) -> bool:
-        """zarr-python's empty-chunk test: equal to the fill value, NaN equal to NaN, and for a
-        zero float fill value bit for bit (so -0.0 is kept)."""
         if self._dtype.kind == "f" and self._fill == 0:
             return not np.any(chunk.view(f"u{self._dtype.itemsize}"))
         if self._dtype.kind in "iub" and self._fill == 0:
@@ -124,10 +105,6 @@ class ShardWriter:
         path.write_bytes(b"".join(parts))
 
     def submit_slab(self, z_start: int, block: np.ndarray) -> list[Future]:
-        """Encode and write every shard of ``block``, which holds array planes ``z_start`` onward
-        across the whole YX extent. ``z_start`` is on a shard boundary and the block ends on one
-        or at the array end. Returns one future per shard; ``block`` must stay unchanged until
-        they are done."""
         shard_z = self.shard_shape[0]
         if z_start % shard_z or tuple(block.shape[1:]) != self.shape[1:]:
             raise ValueError("Slab must start on a shard boundary and cover the whole plane.")
@@ -142,7 +119,7 @@ class ShardWriter:
             for sy, sx in product(*grid):
                 shard_coords = (sz, sy, sx)
                 origin = [c * s for c, s in zip(shard_coords, self.shard_shape, strict=True)]
-                origin[0] -= z_start  # block-local Z
+                origin[0] -= z_start
                 chunks: list[Future | None] = []
                 for coords in self._morton:
                     starts = [o + c * n for o, c, n in zip(origin, coords, self.chunk_shape, strict=True)]
@@ -156,5 +133,4 @@ class ShardWriter:
                     )
                     chunks.append(self._executor.submit(self._encode_chunk, block, region))
                 jobs.append((shard_coords, chunks))
-        # Submitted after every chunk of the slab, so a writer never waits on a chunk queued behind it.
         return [self._executor.submit(self._write_shard, coords, chunks) for coords, chunks in jobs]

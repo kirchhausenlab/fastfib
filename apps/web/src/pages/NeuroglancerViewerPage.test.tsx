@@ -41,7 +41,6 @@ describe("NeuroglancerViewerPage", () => {
     expect(cancelSpy).toHaveBeenCalledWith(42);
     expect(disposeViewer).toHaveBeenCalledTimes(1);
 
-    // Even if a callback were invoked after unmount, disposed guard prevents touching the disposed viewer.
     if (queuedCallback) (queuedCallback as FrameRequestCallback)(0);
     expect(resizeCallback).not.toHaveBeenCalled();
     expect(scheduleRedraw).not.toHaveBeenCalled();

@@ -126,7 +126,6 @@ class InferenceFinetuneTests(unittest.TestCase):
             task.maybe_load_megacache = lambda _x: None
             task.save_megacache = lambda: None
 
-            # Batch 0 returns finite predictions; batch 1 returns NaN.
             class _BatchModel(torch.nn.Module):
                 def __init__(self) -> None:
                     super().__init__()
@@ -164,7 +163,6 @@ class InferenceFinetuneTests(unittest.TestCase):
                     task.run_inference()
                 mock_cleanup.assert_called_once_with(1)
 
-            # Resources cleaned up despite error (M7).
             self.assertIsNone(task.lock_fd)
             self.assertIsNone(task.output_array)
             self.assertIsNone(task.output_mask)

@@ -27,7 +27,6 @@ def _flag(cmd: list[str], name: str) -> str:
 
 
 def _finished_run(warnings: dict[str, int] | None = None):
-    """Stands in for the alignment subprocess: writes the status record a finished run leaves."""
 
     def run(_job, _label, cmd, _env, _cwd):
         status = {"status": "complete_with_warnings" if any((warnings or {}).values()) else "complete"}
@@ -135,17 +134,14 @@ class AlignJobTests(unittest.TestCase):
         ) as process:
             jobs_api._run_align_job(job)
         self.assertEqual(job.status, "completed", job.error)
-        # Each output has a record; the run is in the first one, and the other links to it.
         self.assertEqual(marked_kind(save / "fastfib" / "InLens_aligned"), "record")
         self.assertEqual(marked_kind(save / "fastfib" / "ESB_aligned"), "record")
         link = save / "fastfib" / "ESB_aligned" / "alignment"
         self.assertEqual(os.readlink(link), "../InLens_aligned/alignment")
         self.assertTrue((link / "status.json").is_file())
-        # Unmatched pairs do not fail the job; the run's warnings are listed with it.
         self.assertEqual(job.warnings, {"unresolved_rigid": 2})
         env = process.call_args.args[3]
         self.assertEqual(env["OMP_NUM_THREADS"], "1")
-        # Without a GPU choice the job sees the GPUs the server sees.
         self.assertEqual(env.get("CUDA_VISIBLE_DEVICES"), os.environ.get("CUDA_VISIBLE_DEVICES"))
 
     def test_one_detector_and_every_option(self) -> None:
@@ -258,7 +254,6 @@ class AlignJobTests(unittest.TestCase):
     def test_existing_outputs_need_consent(self) -> None:
         save = self.root / "save"
         (save / "ESB_aligned").mkdir()
-        # A record whose output is gone is listed too: the new output replaces it.
         claim_output(save / "fastfib" / "InLens_aligned", "record")
         response = self.start()
         self.assertEqual(response.status_code, 409)
@@ -279,7 +274,6 @@ class AlignJobTests(unittest.TestCase):
         job = self.job(self.start(overwrite=True))
         record = claim_output(save / "fastfib" / "InLens_aligned", "record")
         (record / "keep.txt").write_text("earlier run")
-        # Made after the job was queued: the job finds it when it starts.
         (save / "ESB_aligned").mkdir()
         (save / "ESB_aligned" / "mine.tif").write_text("not FastFIB's")
         with patch("fastfib_server.jobs_api._run_job_process", side_effect=_finished_run()) as process:

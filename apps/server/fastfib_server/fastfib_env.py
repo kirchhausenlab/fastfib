@@ -1,9 +1,3 @@
-"""The FastFIB source tree the server runs from, and the environment of the FastFIB processes it starts.
-
-The server lives at ``<repo>/apps/server/fastfib_server``; the processing package at ``<repo>/fastfib``.
-Job stages run in the root environment's Python (``<repo>/.venv``) unless ``FASTFIB_PYTHON`` names another.
-"""
-
 from __future__ import annotations
 
 import os
@@ -15,7 +9,6 @@ PYTHON_ENV = "FASTFIB_PYTHON"
 
 
 def repo_root() -> Path:
-    """The repository (or release) root holding ``fastfib/`` and ``apps/``."""
     root = Path(__file__).resolve().parents[3]
     if not (root / "fastfib" / "src").is_dir():
         raise RuntimeError(
@@ -29,7 +22,6 @@ def fastfib_root() -> Path:
 
 
 def python_executable() -> str:
-    """The Python that runs FastFIB stages: ``FASTFIB_PYTHON``, else the root ``.venv``."""
     override = (os.environ.get(PYTHON_ENV) or "").strip()
     if override:
         return override
@@ -42,7 +34,6 @@ def python_executable() -> str:
 
 
 def subprocess_env(**overrides: str) -> dict[str, str]:
-    """The server's environment with ``fastfib/src`` first on ``PYTHONPATH``, unbuffered output, and ``overrides``."""
     env = os.environ.copy()
     src = str(fastfib_root() / "src")
     env["PYTHONPATH"] = os.pathsep.join([src, env["PYTHONPATH"]]) if env.get("PYTHONPATH") else src
@@ -52,7 +43,6 @@ def subprocess_env(**overrides: str) -> dict[str, str]:
 
 
 def source_version() -> dict[str, Any]:
-    """What code ran: the git commit of a checkout and the ``VERSION`` of a release (each None when absent)."""
     root = repo_root()
     commit = None
     if (root / ".git").exists():

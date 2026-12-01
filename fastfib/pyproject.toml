@@ -1,14 +1,11 @@
 [project]
 name = "fastfib"
-# A FastFIB release is versioned by its tag (the VERSION file of a release; see fastfib.__version__).
-# These packages are not published on their own, so this number stays fixed.
 version = "0.0.0"
 description = "FastFIB: alignment and 2D/3D denoising of FIB-SEM volumes"
 license = "MIT"
 authors = [{ name = "Kirchhausen Lab" }]
 requires-python = ">=3.11"
 dependencies = [
-    # The paired alignment names the CLARABEL solver of cvxpy.
     "clarabel>=0.11.1",
     "cvxpy>=1.5.0",
     "loguru>=0.7.0",
@@ -28,7 +25,6 @@ Homepage = "https://kirchhausenlab.github.io/fastfib/"
 Repository = "https://github.com/kirchhausenlab/fastfib"
 
 [project.optional-dependencies]
-# dashboard: "wandb" logs training to Weights & Biases.
 wandb = ["wandb>=0.25.0"]
 
 [project.scripts]

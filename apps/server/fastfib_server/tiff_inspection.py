@@ -26,16 +26,13 @@ _stack_cache: OrderedDict[
 @dataclass(frozen=True)
 class TiffPreprocessInfo:
     shape2d: tuple[int, int]
-    # Pixel dtype of the full-resolution page, e.g. "uint8".
     dtype: str | None = None
     reduced_page_index: int | None = None
     reduced_shape2d: tuple[int, int] | None = None
     fibics_cval: int | None = None
     fibics_bbox: tuple[int, int, int, int] | None = None
-    # Pages in the file, and those that are not reduced-resolution previews.
     page_count: int = 1
     full_page_count: int = 1
-    # Values per pixel of the full-resolution page: 1 for grayscale, 3 or 4 for colour.
     samples_per_pixel: int = 1
 
 

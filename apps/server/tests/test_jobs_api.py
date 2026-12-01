@@ -86,7 +86,6 @@ def _denoise_payload(
 
 
 def _records(dimension: str = "3d", sigma_max: float = 2.0):
-    """Stands in for checkpoint inspection: a base or deblur record by file name."""
     ndim = int(dimension[0])
 
     def inspect(path: Path) -> dict:
@@ -418,18 +417,15 @@ class JobsApiTests(unittest.TestCase):
                         jobs_api.StartRoiSaveJobRequest(**payload), x_fastfib_clientid="client-1234"
                     )
 
-            # Someone else's folder: refused outright, with or without "overwrite".
             for overwrite in (False, True):
                 with self.subTest(overwrite=overwrite), self.assertRaises(HTTPException) as raised:
                     start(overwrite)
                 self.assertEqual(raised.exception.status_code, 400)
                 self.assertIn("was not written by FastFIB", str(raised.exception.detail))
-            # Another job type's output: also refused.
             mark_output(existing, "denoise")
             with self.assertRaises(HTTPException) as raised:
                 start(True)
             self.assertIn("was written by Denoise, not by Save ROI", str(raised.exception.detail))
-            # An earlier Save ROI output: the usual overwrite question.
             mark_output(existing, "roi")
             self.assertEqual(start(False).status_code, 409)
             self.assertEqual((existing / "raw_0001.tif").read_bytes(), b"raw")
@@ -586,7 +582,6 @@ class JobsApiTests(unittest.TestCase):
                 "inference_quantiles": [0.01, 0.98],
             },
         )
-        # The endpoint reads the template, whatever its values are.
         for dimension in ("2d", "3d"):
             template = OmegaConf.load(fastfib_env.fastfib_root() / "config" / f"config_finetune_{dimension}.yaml")
             defaults = jobs_api.denoise_defaults(dimension)
@@ -638,7 +633,6 @@ class JobsApiTests(unittest.TestCase):
             self.assertEqual(job.base_finetune_batch_size, two["base_finetune_batch_size"])
             self.assertEqual(job.inference_batch_size, two["inference_batch_size"])
             self.assertEqual(job.inference_quantiles, two["inference_quantiles"])
-            # A value given in the request wins over the template.
             job = start("3d", inference_batch_size=3, inference_quantiles=[0.05, 0.9])
             self.assertEqual((job.inference_batch_size, job.inference_quantiles), (3, [0.05, 0.9]))
             self.assertEqual(job.base_finetune_batch_size, 8)
@@ -705,7 +699,6 @@ class JobsApiTests(unittest.TestCase):
             mine.mkdir()
             mark_output(mine, "denoise")
             (mine / "old_0001.tif").write_bytes(b"old")
-            # Appeared while the job waited in the queue: not a Denoise output.
             foreign = root / "b_denoised"
             foreign.mkdir()
             (foreign / "raw_0001.tif").write_bytes(b"raw")
@@ -725,7 +718,6 @@ class JobsApiTests(unittest.TestCase):
                 jobs_api._run_denoise_stages(job)
             self.assertTrue((mine / "old_0001.tif").is_file())
             self.assertTrue((foreign / "raw_0001.tif").is_file())
-            # The records are replaced only once every output may be.
             self.assertTrue((old_record / "kept.txt").is_file())
             self.assertFalse(job.records_written)
 
@@ -849,7 +841,6 @@ class JobsApiTests(unittest.TestCase):
         self.assertEqual(job.total, 4)
         self.assertEqual(len(job.pairs), 2)
         self.assertTrue(job.deblur)
-        # Shared files in the first output's record; each output's inference in its own.
         self.assertEqual(Path(job.work_dir), save_dir / "fastfib" / "primary_denoised_3d" / "denoise")
         for pair in job.pairs:
             record = save_dir / "fastfib" / pair["output_name"]
@@ -915,7 +906,6 @@ class JobsApiTests(unittest.TestCase):
             self.assertIn("needs 3 values (Z, Y, X)", refused.detail)
             refused, _ = start(deblur_strength=[0, 0, 0])
             self.assertIn("above 0 on at least one axis", refused.detail)
-            # Anisotropic: no deblur along Z, full strength in XY.
             self.assertIsNone(start(deblur_strength=[0, 2, 1.5])[0])
             self.assertEqual(launched[-1].deblur_strength, [0.0, 2.0, 1.5])
 
@@ -924,7 +914,6 @@ class JobsApiTests(unittest.TestCase):
             self.assertEqual(validate.call_args.kwargs["consumer"], "denoise")
             self.assertEqual(validate.call_args.args[0], [str(primary)])
             job = launched[-1]
-            # The primary is given as both detectors; the deblur strength defaults to sigma_max.
             self.assertEqual(job.pairs[0]["secondary_dir"], str(primary))
             self.assertEqual(job.sigma_max, [2.0, 2.0, 2.0])
             self.assertEqual(job.deblur_strength, [2.0, 2.0, 2.0])
@@ -963,7 +952,6 @@ class JobsApiTests(unittest.TestCase):
         ):
             with self.subTest(quantiles=quantiles), self.assertRaises(ValidationError):
                 jobs_api.StartDenoiseJobRequest(**{**payload, "inference_quantiles": quantiles})
-        # Left out: the Denoise template's quantiles are used (see the defaults test).
         missing = dict(payload)
         del missing["inference_quantiles"]
         self.assertIsNone(jobs_api.StartDenoiseJobRequest(**missing).inference_quantiles)
@@ -978,7 +966,6 @@ class JobsApiTests(unittest.TestCase):
             secondary = root / "secondary"
             for directory in (save_dir, primary, secondary):
                 directory.mkdir()
-            # A saved 2D deblur checkpoint decides the dimension.
             deblur_ckpt = root / "deblur.pt"
             deblur_ckpt.write_bytes(b"deblur")
             payload = _denoise_payload(
@@ -1133,14 +1120,12 @@ class JobsApiTests(unittest.TestCase):
                         return exc
                 return None
 
-            # A deblur file holds its base: fine-tuning starts both stages from it; 2D comes from its record.
             self.assertIsNone(start("deblur"))
             job = launched[-1]
             self.assertEqual(job.dimension, "2d")
             self.assertEqual((job.start_base_checkpoint, job.start_deblur_checkpoint), (str(checkpoint),) * 2)
             self.assertEqual(job.sigma_max, [6.0, 6.0])
             self.assertEqual(job.final_checkpoint_path, str(Path(job.work_dir) / "finetune" / "deblur" / "last.pt"))
-            # A base file fine-tunes the base only; it cannot deblur.
             refused = start("base")
             self.assertIn("no deblur model", refused.detail)
             self.assertIsNone(start("base", deblur=False))
@@ -1186,7 +1171,6 @@ class JobsApiTests(unittest.TestCase):
             output_dir = save_dir / "primary_denoised_2d"
             output_dir.mkdir()
             record = claim_output(save_dir / "fastfib" / "primary_denoised_2d", "record")
-            # A model fine-tuned by an earlier run of this output is in the record this run replaces.
             in_record = record / "denoise" / "finetune" / "deblur" / "last.pt"
             in_record.parent.mkdir(parents=True)
             in_output = output_dir / "last.pt"
@@ -1199,7 +1183,6 @@ class JobsApiTests(unittest.TestCase):
             self.assertIn(f"is inside {folder}, which this run replaces", detail)
 
     def _refused_checkpoint(self, root: Path, save_dir: Path, primary: Path, secondary: Path, checkpoint: Path) -> str:
-        """Why a 2D Denoise of primary into primary_denoised_2d with ``checkpoint`` is refused."""
         payload = _denoise_payload(
             save_dir,
             primary,
@@ -1316,7 +1299,6 @@ class JobsApiTests(unittest.TestCase):
                 blocker.status = "completed"
             jobs_api._maybe_launch_next_queued_job("client-1234")
 
-        # The cancelled job never starts; the next one does.
         self.assertEqual(started, ["second"])
         self.assertEqual(first.status, "halted")
 
@@ -1370,7 +1352,6 @@ class RunRoiSaveJobTests(unittest.TestCase):
             jobs_api._run_roi_save_job(job)
 
         self.assertEqual(job.status, "completed", job.error)
-        # roi.txt goes to the output's record.
         self.assertEqual(metadata_mock.call_args.args[1], save_dir / "fastfib" / "out")
         self.assertEqual(marked_kind(save_dir / "fastfib" / "out"), "record")
         self.assertEqual(job.total, 2)
@@ -1465,7 +1446,6 @@ class RunDenoiseJobTests(unittest.TestCase):
             seen_stages: list[tuple[str, str, bool, str | None]] = []
             dataset = Path(job.work_dir) / "dataset"
 
-            # The signature of jobs_api._run_fastfib_script.
             def fake_stage(job_arg, stage_label: str, script_name: str, *, use_gpus: bool, config_path=None) -> None:
                 self.assertIs(job_arg, job)
                 seen_stages.append(
@@ -1480,7 +1460,6 @@ class RunDenoiseJobTests(unittest.TestCase):
             ):
                 jobs_api._run_denoise_job(job)
 
-            # The second output's record links to the shared files in the first one's.
             link = record_2 / "denoise"
             self.assertEqual(os.readlink(link), "../primary_denoised_3d/denoise")
             self.assertTrue((link / "manifest.yaml").is_file())
@@ -1535,7 +1514,6 @@ class RunDenoiseJobTests(unittest.TestCase):
             job = _denoise_job("denoise-f", "owner", "running", 0, output_dir)
             old = claim_output(Path(job.pairs[0]["record_dir"]), "record")
             (old / "denoise").mkdir()
-            # Not an earlier Denoise output: refused before the records are touched.
             output_dir.mkdir()
             (output_dir / "raw.tif").write_bytes(b"raw")
             jobs_api._run_denoise_job(job)
@@ -1596,13 +1574,11 @@ class RunDenoiseJobTests(unittest.TestCase):
         self.assertEqual(cfg.data.train_load_dir_list, [[job.pairs[0]["primary_dir"], job.pairs[0]["secondary_dir"]]])
         self.assertEqual(cfg.data.dataset_dir, str(Path(job.work_dir) / "dataset"))
         self.assertEqual(cfg.finetune.baseline_base_ckpt, str(base_ckpt))
-        # Without deblur, nothing starts from a deblur model.
         self.assertEqual(cfg.finetune.baseline_deblur_ckpt, "")
         self.assertTrue(cfg.finetune.base.enabled)
         self.assertFalse(cfg.finetune.deblur.enabled)
         self.assertEqual(cfg.finetune.base.batch_size, 3)
         self.assertEqual(cfg.finetune.base.optim.total_steps, 10)
-        # Iterations are at least 1000 (checked at start), so the template's warm-up is never shortened.
         self.assertEqual(cfg.finetune.base.optim.warmup_steps, 250)
         self.assertEqual(cfg.inference.output_bits, 8)
         self.assertFalse(cfg.inference.compress)
@@ -1646,7 +1622,6 @@ class RunDenoiseJobTests(unittest.TestCase):
         self.assertTrue(cfg.finetune.deblur.enabled)
         self.assertEqual(cfg.finetune.deblur.init_deblur_ckpt, str(deblur_ckpt))
         self.assertEqual(cfg.inference.load_ckpt, str(deblur_ckpt))
-        # The deblur strength is the inference sigma, per axis (Z, Y, X).
         self.assertEqual(cfg.inference.sigma, [0.5, 1.5, 1.5])
         self.assertEqual(cfg.inference.output_bits, 16)
 

@@ -89,7 +89,6 @@ class RecordTests(unittest.TestCase):
 
 
 def _stage(cls, section: dict, *, model_ndim: int = 2):
-    """A fine-tune stage with only what reading its model needs."""
     task = cls.__new__(cls)
     task.cfg = OmegaConf.create({"model_ndim": model_ndim})
     task.train_cfg = OmegaConf.create(section)
@@ -115,7 +114,6 @@ class FinetuneFromRecordTests(unittest.TestCase):
             save_base(base)
             stage = _stage(FinetuneDeblur, {"init_deblur_ckpt": str(deblur), "base_ckpt": str(base)})
             self.assertEqual(stage.model_spec(), (NETWORK, [6.0, 6.0]))
-            # One file is enough: the deblur file's own base.
             stage = _stage(FinetuneDeblur, {"init_deblur_ckpt": str(deblur), "base_ckpt": str(deblur)})
             self.assertEqual(stage.model_spec(), (NETWORK, [6.0, 6.0]))
 

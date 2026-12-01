@@ -11,7 +11,6 @@ from fastfib.data.utils import get_valid_coords, get_volume_pad
 
 
 def blend_weight(shape, patch, overlap, extra_pad, model_ndim=3):
-    """Total weight Inference's blending window gives each voxel of a volume, over the preprocessing patch grid."""
     ndim = len(shape)
     args = SimpleNamespace(
         patch_shape=[patch] * ndim, patch_overlap=[overlap] * ndim, patch_extra_pad=[extra_pad] * ndim
@@ -42,8 +41,6 @@ def blend_weight(shape, patch, overlap, extra_pad, model_ndim=3):
 
 class BlendWeightTests(unittest.TestCase):
     def test_every_voxel_gets_full_weight(self) -> None:
-        # patch 16, overlap 4 (step 12). Sizes ending inside the last patch's trailing overlap (size % 12 in
-        # 9..11, or 0) used to fade out to a weight near zero over the last slices.
         for shape in [(21, 23, 24), (35, 22, 13), (12, 36, 30)]:
             with self.subTest(shape=shape):
                 np.testing.assert_allclose(blend_weight(shape, 16, 4, 2), 1.0, atol=1e-5)

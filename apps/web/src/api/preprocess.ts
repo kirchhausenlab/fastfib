@@ -7,7 +7,6 @@ export type DatasetValidationItem = {
   reasons: string[];
   tifCount: number | null;
   shape2d: [number, number] | null;
-  /** Pixel dtype shared by every TIFF of the folder, e.g. "uint8"; null when unreadable. */
   dtype: string | null;
   firstPixelValue?: number | null;
   preprocessCapabilities: {
@@ -68,12 +67,9 @@ type BboxRun = {
 export type BboxAnalysisStatusResponse = {
   jobId: string;
   dir: string;
-  /** The mask value as the server writes it: a number as text, "NaN" or "none". */
   cval: string;
   roundDownShapes?: boolean;
   canonicalShape2d?: [number, number] | null;
-  /** What the boxes were read from. "metadata" is never sent by the server: the page sets it when it
-   * takes the boxes from the Fibics tags that validation already read, without an analysis job. */
   source: "detecting" | "metadata" | "reduced" | "full";
   approximate: boolean;
   reducedShape2d?: [number, number] | null;
@@ -84,13 +80,11 @@ export type BboxAnalysisStatusResponse = {
   total: number;
   createdAtMs: number;
   finishedAtMs: number | null;
-  /** The server's clock when it answered; elapsed time is measured against it. */
   nowMs: number;
   error: string | null;
   runs: BboxRun[] | null;
 };
 
-/** The input mask value: a number, "NaN" (float data), or null for "No mask". */
 export type MaskCval = number | "NaN" | null;
 
 function maskCvalParam(cval: MaskCval | undefined): string {

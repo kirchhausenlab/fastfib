@@ -1,5 +1,3 @@
-"""The record folder of each output, and the hand-over of shared files when a record is replaced."""
-
 from __future__ import annotations
 
 import os
@@ -21,7 +19,6 @@ class RecordTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def batch(self, names: list[str], *, overwrite: bool = False, model: str = "first run") -> list[Path]:
-        """A job writing ``names``: shared files in the first record, linked from the others."""
         made = records.replace_records(self.save, names, overwrite=overwrite)
         shared = made[0] / "denoise"
         shared.mkdir()
@@ -42,7 +39,6 @@ class RecordTests(unittest.TestCase):
     def test_replacing_the_record_holding_shared_files_hands_them_to_the_next_record(self) -> None:
         _, b, c = self.batch(["A", "B", "C"])
         (new_a,) = self.batch(["A"], overwrite=True, model="second run")
-        # A has the new run only; B received the first run's files and C links to them there.
         self.assertEqual((new_a / "denoise" / "model.pt").read_text(), "second run")
         self.assertEqual((new_a / "own.txt").read_text(), "A of second run")
         self.assertFalse((b / "denoise").is_symlink())
@@ -82,7 +78,6 @@ class RecordTests(unittest.TestCase):
 
     def test_a_folder_that_is_not_a_record_never_receives_files(self) -> None:
         self.batch(["A", "B"])
-        # A look-alike of B without the record marker.
         stranger = self.root / "S"
         stranger.mkdir()
         os.symlink("../A/denoise", stranger / "denoise")

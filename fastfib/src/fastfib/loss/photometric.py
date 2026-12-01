@@ -5,8 +5,6 @@ import torch.nn as nn
 
 
 class CharbonnierLoss(nn.Module):
-    name = "charbonnier"
-
     def __init__(self, eps: float = 1e-6):
         super().__init__()
         self.eps = eps
@@ -22,8 +20,6 @@ class CharbonnierLoss(nn.Module):
 
 
 class PhotometricLoss(nn.Module):
-    name = "photometric"
-
     def __init__(self):
         super().__init__()
         self.char_loss = CharbonnierLoss()

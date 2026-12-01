@@ -153,7 +153,6 @@ class ValidateDatasetsTests(unittest.TestCase):
             def reasons(folder: Path, consumer: str) -> list[str]:
                 return vd.validate_datasets([str(folder)], max_workers=1, consumer=consumer)["datasets"][0]["reasons"]
 
-            # Preprocess reads Fibics-style reduced-resolution previews; Align and Denoise need one page.
             self.assertEqual(reasons(previews, "preprocess"), [])
             self.assertEqual(
                 reasons(previews, "align"),

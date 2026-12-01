@@ -15,7 +15,6 @@ from fastfib_server.fs_roots import filter_paths_within_roots
 
 
 def list_top_level_tiffs_natural(dir_path: Path, allowed_roots: Sequence[Path] | None = None) -> list[Path]:
-    """The slices of a source folder, in FastFIB's slice order (see ``fastfib.slices``)."""
     return filter_paths_within_roots(list_slice_files(dir_path), allowed_roots)
 
 
@@ -29,7 +28,6 @@ def read_tiff_2d(path: Path) -> np.ndarray:
 
 
 def open_tiff_2d_memmap(path: Path) -> np.memmap | None:
-    """Return a read-only mapping for directly stored TIFF data, or None when decoding is required."""
     try:
         mapped = tifffile.memmap(path, page=0, mode="r")
     except ValueError as exc:
@@ -77,7 +75,6 @@ def read_tiff_metadata(path: Path) -> tuple[tuple[int, int], np.dtype]:
     with tifffile.TiffFile(path) as tif:
         page = tif.pages[0]
         shape = tuple(int(dim) for dim in page.shape)
-        # By its type string: tifffile gives uint64 as numpy's ulonglong variant, which zarr does not accept.
         dtype = np.dtype(page.dtype.str)
     if len(shape) != 2:
         raise ValueError(f"Expected a 2D TIFF plane, got shape={shape}.")
@@ -91,19 +88,11 @@ def png_chunk(kind: bytes, data: bytes) -> bytes:
 
 
 COVER_MAX_DIM = 768
-# Pixels this close to the no-data mask are left out of the contrast statistics:
-# averaged pyramid levels blend the mask into its neighbours.
 COVER_MASK_MARGIN_PX = 2
-# Content percentiles mapped to black and white. 1/99 rather than 0.5/99.5 keeps a thin bright
-# band (such as the block surface at the top of a plane) from setting the white point.
 COVER_PERCENTILES = (1.0, 99.0)
 
 
 def cover_content_mask(array: np.ndarray) -> np.ndarray:
-    """Pixels that carry image content: finite and, for integer data, not at the dtype limits.
-
-    The no-data mask of an acquisition is filled with the dtype minimum or maximum (0 or 255 for uint8).
-    """
     arr = np.asarray(array)
     if np.issubdtype(arr.dtype, np.floating):
         return np.isfinite(arr)
@@ -115,7 +104,6 @@ def cover_content_mask(array: np.ndarray) -> np.ndarray:
 
 
 def normalize_u8(array: np.ndarray) -> np.ndarray:
-    """Stretch a 2D plane to uint8 between the ``COVER_PERCENTILES`` of its content (mask excluded)."""
     arr = np.asarray(array)
     if arr.ndim != 2:
         raise ValueError("PNG cover input must be 2D.")
@@ -133,11 +121,9 @@ def normalize_u8(array: np.ndarray) -> np.ndarray:
 
 
 def shrink_for_cover(data: np.ndarray, max_dim: int = COVER_MAX_DIM) -> np.ndarray:
-    """Scale an 8-bit cover down smoothly so its long side is at most ``max_dim``."""
     long_side = max(int(data.shape[0]), int(data.shape[1]))
     if long_side <= max_dim:
         return data
-    # Integer steps first for large planes, so the interpolation never skips more than every other pixel.
     step = max(1, long_side // (2 * max_dim))
     data = data[::step, ::step]
     factor = max_dim / max(int(data.shape[0]), int(data.shape[1]))
@@ -146,7 +132,6 @@ def shrink_for_cover(data: np.ndarray, max_dim: int = COVER_MAX_DIM) -> np.ndarr
 
 
 def write_png_gray(path: Path, array: np.ndarray) -> None:
-    # Contrast is measured at full size, where the no-data mask still holds exact values.
     data = shrink_for_cover(normalize_u8(array))
     height, width = int(data.shape[0]), int(data.shape[1])
     scanlines = b"".join(b"\x00" + data[y].tobytes() for y in range(height))
@@ -157,7 +142,6 @@ def write_png_gray(path: Path, array: np.ndarray) -> None:
         + png_chunk(b"IEND", b"")
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Replace in one step so a served cover is never half written.
     tmp_path = path.with_name(f".{path.name}.tmp")
     tmp_path.write_bytes(payload)
     os.replace(tmp_path, path)

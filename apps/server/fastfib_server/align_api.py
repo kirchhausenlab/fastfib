@@ -19,12 +19,10 @@ class AlignDatasetPairRequest(BaseModel):
 
 class ValidateAlignDatasetsRequest(BaseModel):
     pairs: list[AlignDatasetPairRequest] = Field(..., min_length=1)
-    # The Denoise page validates here too; it reads uint8 only.
     consumer: Literal["align", "denoise"] = "align"
 
 
 def secondary_mismatch_reason(has_secondary: list[bool]) -> str | None:
-    """The message for a run where some sets have a secondary detector and others do not."""
     if all(has_secondary) or not any(has_secondary):
         return None
     without = [index + 1 for index, present in enumerate(has_secondary) if not present]
@@ -104,8 +102,6 @@ def validate_align_datasets_endpoint(payload: ValidateAlignDatasetsRequest) -> d
             }
         )
 
-    # Sets run independently, so their types may differ; but every setting is shared by all
-    # sets, so either every set has a secondary detector or none does.
     secondary_reason = secondary_mismatch_reason([bool((pair.secondary_dir or "").strip()) for pair in payload.pairs])
     if secondary_reason:
         top_reasons.append(secondary_reason)
@@ -124,7 +120,6 @@ def validate_align_datasets_endpoint(payload: ValidateAlignDatasetsRequest) -> d
 
 @router.get("/settings")
 def alignment_settings_endpoint() -> dict:
-    """Method constants of the alignment that a run may override, with their validated defaults."""
     try:
         spec = alignment_settings.settings_spec()
     except RuntimeError as exc:

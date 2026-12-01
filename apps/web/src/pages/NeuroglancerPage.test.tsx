@@ -11,7 +11,6 @@ const api = vi.hoisted(() => ({
   open: vi.fn(),
 }));
 const refreshJobs = vi.hoisted(() => vi.fn());
-// Folders the directory picker hands out, in order; "/data/source" once they run out.
 const picker = vi.hoisted(() => ({ paths: [] as string[] }));
 
 vi.mock("../api/neuroglancer", async (importOriginal) => {
@@ -275,7 +274,6 @@ describe("Neuroglancer conversion workflow", () => {
       await user.click(choose);
       await user.click(screen.getByRole("button", { name: "Select test directory" }));
     }
-    // Only segmentation layers take a color.
     expect(screen.queryByRole("textbox", { name: /^Color/ })).not.toBeInTheDocument();
     await user.selectOptions(screen.getAllByRole("combobox", { name: /^Type/ })[1], "segmentation");
     await user.type(screen.getByRole("textbox", { name: /^Color/ }), "#F28C28");
@@ -291,7 +289,6 @@ describe("Neuroglancer conversion workflow", () => {
       ["Size X", "4"],
       ["Size Y", "4"],
     ]) {
-      // The box's fields come after the layers' own offset fields.
       const fields = screen.getAllByRole("spinbutton", { name: new RegExp(`^${label}`) });
       fireEvent.change(fields[fields.length - 1], { target: { value } });
     }
@@ -303,7 +300,6 @@ describe("Neuroglancer conversion workflow", () => {
       { name: "crop", offsetXyz: { x: 2, y: 3, z: 1 }, sizeXyz: { x: 4, y: 4, z: 1 } },
     ]);
 
-    // A box that leaves the first layer is caught before the server sees it.
     const sizeX = screen.getAllByRole("spinbutton", { name: /^Size X/ })[0];
     fireEvent.change(sizeX, { target: { value: "7" } });
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -497,7 +493,6 @@ describe("Neuroglancer conversion workflow", () => {
   });
 
   it("handles symlinked layers, post-validation boxes, decimal/empty number edits, queued banner clearing, and config retry", async () => {
-    // First test Retry when initial config load fails.
     api.fetchConfig.mockRejectedValueOnce(new Error("Temporary config failure")).mockResolvedValueOnce({
       libraryRoot: "/data/library",
       defaults: {
@@ -508,7 +503,6 @@ describe("Neuroglancer conversion workflow", () => {
         verify_samples: 8,
       },
     });
-    // Picker returns symlink path, backend returns canonical path.
     picker.paths = ["/data/symlink_raw"];
     api.validate.mockResolvedValue({
       ...validationResponse,
@@ -541,7 +535,6 @@ describe("Neuroglancer conversion workflow", () => {
     await user.click(screen.getByRole("button", { name: "Choose" }));
     await user.click(screen.getByRole("button", { name: "Select test directory" }));
 
-    // M20: clearing the last digit and typing a leading decimal works in Voxel X.
     const voxelX = screen.getByRole("spinbutton", { name: /^Voxel X/ });
     await user.clear(voxelX);
     expect(voxelX).toHaveValue(null);
@@ -551,10 +544,8 @@ describe("Neuroglancer conversion workflow", () => {
 
     await user.click(screen.getByRole("button", { name: "Validate" }));
     expect(await screen.findByText("Conversion validation")).toBeInTheDocument();
-    // M18: symlinked layer matches canonical validation and shows Valid (not Invalid).
     expect(screen.queryByText("Invalid")).not.toBeInTheDocument();
 
-    // M18: adding a valid box after validation shows Valid, and exceeding extent shows Invalid.
     await user.click(screen.getByRole("button", { name: "Add box" }));
     expect(screen.queryByText("Invalid")).not.toBeInTheDocument();
     const sizeX = screen.getByRole("spinbutton", { name: /^Size X/ });
@@ -565,7 +556,6 @@ describe("Neuroglancer conversion workflow", () => {
     await user.type(sizeX, "4");
     expect(screen.queryByText("Invalid")).not.toBeInTheDocument();
 
-    // M23: queued message clears on subsequent edits.
     await user.click(screen.getByRole("button", { name: "Convert" }));
     expect(await screen.findByText("Neuroglancer job queued.")).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "Include TIFFs" }));

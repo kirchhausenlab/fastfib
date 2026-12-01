@@ -97,7 +97,6 @@ export function Field({
   unit?: ReactNode;
   error?: ReactNode;
   explanation?: string;
-  /** Put the label to the left of the control instead of above it. */
   inline?: boolean;
   className?: string;
   children: ReactElement;

@@ -8,32 +8,21 @@ export type AlignForm = {
   xyNm: string;
   zNm: string;
   fineFit: boolean;
-  /** The fine fit was set by hand; until then it follows the XY pixel size. */
   fineFitChosen: boolean;
   alignWith: AlignWith;
-  /** Deformation correction within the slices: the deformations, with their fine fit, and the band correction. */
   onXy: boolean;
-  /** Band correction, part of the correction on XY. */
   bandCorrection: boolean;
-  /** Deformation correction along Z: the depth estimate and the evenly spaced stack. */
   onZ: boolean;
-  /** Long-range consistency (the multi-separation solve). */
   multiSeparation: boolean;
-  /** Remove slow drift (lean removal). */
   removeLean: boolean;
-  /** Rigid proposals use clipped pixels (<=1 or >=254) instead of discarding them like padding. */
   keepClipped: boolean;
   compress: boolean;
-  /** Saved bit depth: "keep" each set's input bit depth, or 8 / 16 for every set. */
   outputBits: "keep" | "8" | "16";
-  /** Quantiles of the intensity window of 16-bit input (measuring, and 8-bit output). */
   windowLower: string;
   windowUpper: string;
-  /** Method constants as typed, by name; a missing entry is the validated value. */
   settings: Record<string, string>;
 };
 
-/** The fine fit is recommended, and on by default, for XY pixels this small or smaller. */
 const FINE_FIT_MAX_NM = 2;
 
 export const DEFAULT_ALIGN_FORM: AlignForm = {
@@ -55,7 +44,6 @@ export const DEFAULT_ALIGN_FORM: AlignForm = {
   settings: {},
 };
 
-/** Constants of the advanced options, by topic, step and purpose. */
 const DEFORMATION_FIT = ["strip_rows", "max_reference"];
 const DEFORMATION_ACCEPTANCE = ["acceptance_reduction", "acceptance_z", "acceptance_band_rows"];
 const DEFORMATION_HARM = ["harm_z", "harm_rise"];
@@ -107,7 +95,6 @@ function formatSettingValue(value: AlignSettingValue): string {
   return Array.isArray(value) ? value.join(", ") : String(value);
 }
 
-/** The overridden constants that differ from their validated values, or an error message. */
 export function parseAlignSettings(
   form: AlignForm,
   spec: AlignSetting[],
@@ -140,7 +127,6 @@ export function parseAlignSettings(
   return { settings };
 }
 
-/** The sentence and choices of the saved bit depth, for the bit depths of the sets' inputs. */
 export function savedBitChoices(inputBits: Array<8 | 16>): {
   intro: string;
   options: Array<{ value: AlignForm["outputBits"]; label: string }>;
@@ -173,7 +159,6 @@ export function savedBitChoices(inputBits: Array<8 | 16>): {
   };
 }
 
-/** Pixel size, slice thickness, detectors and steps of the alignment. */
 export default function AlignSettings({
   form,
   onChange,
@@ -183,7 +168,6 @@ export default function AlignSettings({
   form: AlignForm;
   onChange: (next: Partial<AlignForm>) => void;
   disabled?: boolean;
-  /** The sets have a secondary detector (all or none of them do). */
   paired: boolean;
 }) {
   return (
@@ -273,7 +257,6 @@ export default function AlignSettings({
   );
 }
 
-/** Compression and bit depth of the saved stacks, and the intensity window of 16-bit input. */
 export function AlignSavedData({
   form,
   onChange,
@@ -283,7 +266,6 @@ export function AlignSavedData({
   form: AlignForm;
   onChange: (next: Partial<AlignForm>) => void;
   disabled?: boolean;
-  /** Bit depth of each set's input. */
   inputBits: Array<8 | 16>;
 }) {
   const choices = savedBitChoices(inputBits);
@@ -347,7 +329,6 @@ export function AlignSavedData({
   );
 }
 
-/** The advanced options (method choices and constants, by topic) of the alignment. */
 export function AlignRunOptions({
   form,
   onChange,
@@ -368,9 +349,7 @@ export function AlignRunOptions({
   const fineFitDefault = Number(form.xyNm) > 0 && Number(form.xyNm) <= FINE_FIT_MAX_NM;
   const isDefault =
     changedSettings === 0 && form.bandCorrection && form.fineFit === fineFitDefault && !form.keepClipped;
-  // Constants the server lists that have no place in the groups above.
   const ungrouped = (spec.data ?? []).map((item) => item.name).filter((name) => !GROUPED.has(name));
-  // The constants of a step that is off are kept but greyed out.
   const fields = (names: string[], active: boolean) =>
     names.map((name) => {
       const item = spec.data?.find((entry) => entry.name === name);
@@ -391,7 +370,6 @@ export function AlignRunOptions({
         </Field>
       );
     });
-  // A titled set of constants within a step.
   const parameters = (title: string | null, names: string[], active: boolean) =>
     spec.data ? (
       <div className={workflowStyles.parameterSet}>

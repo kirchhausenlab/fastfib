@@ -86,7 +86,7 @@ class SplitUNetPathTests(unittest.TestCase):
 
     def test_base_path_raises_for_non_divisible_input_shape(self) -> None:
         base = BaseUNetPath(_base_args(2), dim=2)
-        x = torch.randn(2, 1, 62, 64)  # depth=2 -> divisible by 4 is required
+        x = torch.randn(2, 1, 62, 64)
 
         with self.assertRaisesRegex(ValueError, "divisible by 4"):
             _ = base(

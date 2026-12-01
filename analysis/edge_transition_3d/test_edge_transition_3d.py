@@ -1,5 +1,3 @@
-"""Tests for the standalone sampled isotropic 3D edge-transition analysis."""
-
 from __future__ import annotations
 
 import csv
@@ -63,9 +61,6 @@ class Core3DTests(unittest.TestCase):
         layout.validate(EdgeTransition3DParameters())
 
     def test_halo_holds_the_farthest_profile_sample_and_its_neighbor(self) -> None:
-        # section_length 25 samples up to 13 voxels from a center: with a 13-voxel halo the last
-        # sample of a center on the core's last voxel lands on the crop's last voxel, where trilinear
-        # interpolation has no neighbor to read.
         parameters = EdgeTransition3DParameters(neighbor_exclusion_radius=5.0, subset_size=11)
         farthest = 13
         with self.assertRaisesRegex(ValueError, "requires at least 14"):
@@ -86,7 +81,6 @@ class Core3DTests(unittest.TestCase):
                 )
                 self.assertTrue(np.all(np.isfinite(profiles)))
 
-        # In the refused layout that sample is not a complete one.
         short = CropLayout(crop_size=32 + 2 * farthest, core_size=32)
         center = np.array([short.core_stop - 1])
         profiles = edge_transition_3d._sample_profiles_trilinear(
@@ -216,7 +210,6 @@ class PlaneReadingTests(unittest.TestCase):
             "float32": rng.normal(size=(12, 14)).astype(np.float32),
             "uint8": rng.integers(0, 256, size=(12, 14), dtype=np.uint8),
         }
-        # A value whose two bytes swapped give another number (51037 would read as 24007).
         cases["uint16"][3, 4] = 51037
         with tempfile.TemporaryDirectory() as directory:
             for name, plane in cases.items():
@@ -226,7 +219,6 @@ class PlaneReadingTests(unittest.TestCase):
                             path = Path(directory) / f"{name}_{ord(byteorder)}_{compression}.tif"
                             tifffile.imwrite(path, plane, byteorder=byteorder, compression=compression)
                             _, metadata = edge_transition_3d_io._inspect_plane(str(path))
-                            # Uncompressed planes are mapped from the file; compressed ones are decoded.
                             self.assertEqual(metadata.memmap_offset is not None, compression is None)
                             region = edge_transition_3d_io._read_plane_region(
                                 str(path),

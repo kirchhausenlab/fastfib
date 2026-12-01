@@ -1,9 +1,3 @@
-"""Fine-fit row path refined by trust-region quadratic programs (Clarabel) on spline surfaces.
-
-The data term is a soft hinge of the scores above ``floor``; L1 penalties act on the velocity's
-deviation from an auxiliary smooth velocity, on that velocity, and on its changes.
-"""
-
 import warnings
 
 import cvxpy as cp

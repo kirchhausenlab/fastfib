@@ -1,5 +1,3 @@
-"""Regression tests for the standalone fibsem-fiji edge-transition port."""
-
 from __future__ import annotations
 
 import csv
@@ -34,7 +32,6 @@ from edge_transition_io import (
 
 
 def _upstream_reference_image() -> np.ndarray:
-    """Deterministic diagonal edge used with the released v1.6.1 JAR."""
 
     height, width = 112, 128
     y, x = np.mgrid[:height, :width]
@@ -46,8 +43,6 @@ def _upstream_reference_image() -> np.ndarray:
 
 
 class UpstreamParityTests(unittest.TestCase):
-    """Expected values were emitted by fibsem-fiji v1.6.1's released JAR."""
-
     def setUp(self) -> None:
         self.parameters = EdgeTransitionParameters(neighbor_exclusion_radius=9.0)
         self.result = analyze_edge_transitions(
@@ -194,8 +189,6 @@ class UpstreamParityTests(unittest.TestCase):
         ellipse = fit_centered_ellipse(self.result)
         self.assertIsNotNone(ellipse)
         assert ellipse is not None
-        # Apache Commons Math and SciPy converge to the same solution; their
-        # stopping criteria differ at roughly the eighth decimal place.
         self.assertAlmostEqual(ellipse.semi_major_px, 1.7279379282279597, places=7)
         self.assertAlmostEqual(ellipse.semi_minor_px, 0.5671852691049145, places=7)
         self.assertAlmostEqual(ellipse.angle_rad, -2.689898343947998, places=7)
@@ -234,7 +227,6 @@ class EdgeCaseTests(unittest.TestCase):
                         clean.cos_y_selected,
                         EdgeTransitionParameters(neighbor_exclusion_radius=9.0),
                     )
-        # Only the analysed region counts: a bad pixel outside the ROI does not stop the analysis.
         broken = image.copy()
         broken[0, 0] = np.nan
         inside = analyze_edge_transitions(
@@ -250,7 +242,6 @@ class EdgeCaseTests(unittest.TestCase):
             _upstream_reference_image(), EdgeTransitionParameters(neighbor_exclusion_radius=9.0)
         )
         self.assertIsNotNone(fit_centered_ellipse(result))
-        # The optimizer stops at its evaluation limit, wherever the search is.
         stopped = SimpleNamespace(success=False, status=0, x=np.array([3.0, 2.0, 0.5]))
         with patch("scipy.optimize.least_squares", return_value=stopped):
             self.assertIsNone(fit_centered_ellipse(result))
@@ -449,7 +440,6 @@ class FixedGeometryTests(unittest.TestCase):
 
         self.assertEqual(fixed.reference_count, self.primary.valid_count)
         self.assertEqual(fixed.valid_count, 0)
-        # A uniform image has no local intensity range: both threshold criteria fail (1 + 2).
         np.testing.assert_array_equal(
             fixed.error_flags,
             np.full(self.primary.valid_count, 3, dtype=np.int64),
@@ -458,7 +448,6 @@ class FixedGeometryTests(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(fixed.intensity_profiles)))
 
     def test_a_uniform_secondary_is_rejected_whatever_the_transition_limits(self) -> None:
-        # Without a lower transition limit, a flat profile used to pass as a zero-width transition.
         parameters = replace(self.parameters, transition_low_limit=0.0)
         primary = analyze_edge_transitions(self.image, parameters, roi=self.roi)
         self.assertGreater(primary.valid_count, 0)

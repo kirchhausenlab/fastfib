@@ -115,17 +115,14 @@ describe("PreprocessPage", () => {
     const previewZ = screen.getByRole("spinbutton", { name: "Preview plane Z" });
     expect(previewZ).toHaveValue(1);
 
-    // Commit a valid value first so we can verify Escape and empty revert to 5, not 1 or 0.
     await user.clear(previewZ);
     await user.type(previewZ, "5{Enter}");
     expect(previewZ).toHaveValue(5);
 
-    // Escape must revert to 5 without committing 12.
     await user.clear(previewZ);
     await user.type(previewZ, "12{Escape}");
     expect(previewZ).toHaveValue(5);
 
-    // Clearing to empty and blurring must revert to 5 without committing 0/1.
     await user.clear(previewZ);
     fireEvent.blur(previewZ);
     expect(previewZ).toHaveValue(5);
@@ -147,12 +144,10 @@ describe("PreprocessPage", () => {
     await user.click(screen.getByRole("button", { name: "Run bounding box analysis" }));
     expect(preprocessApi.startBbox).toHaveBeenCalledTimes(1);
 
-    // Change mask cval while startBboxAnalysis is still in-flight.
     const cvalInput = screen.getByRole("textbox", { name: "Mask cval" });
     await user.clear(cvalInput);
     await user.type(cvalInput, "255");
 
-    // Stale start resolves after mask cval changed: must cancel stale jobId and never poll it.
     await act(async () => {
       resolveStart({ jobId: "stale-bbox-job", total: 20 });
     });

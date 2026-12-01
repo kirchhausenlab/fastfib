@@ -1,18 +1,3 @@
-"""Depth of every slice of an aligned run, from the images alone, and an evenly spaced copy of the stack.
-
-Milling does not remove the same thickness at every step. Two slices far apart look less alike than two slices
-close together, so likeness can stand in for distance, if one knows how much likeness is lost per nanometre.
-That is measured inside the slices, where distance is known: a slice is compared with its neighbour moved
-sideways by known numbers of pixels. This "ruler" is measured at every place along the stack, because where the
-sample is coarse a picture can move far before it changes. The likeness of two slices some steps apart is then
-read off the local ruler as a distance, and the step thicknesses that agree best with all those distances are
-solved for.
-
-It assumes that structures are, on average, as fine along Z as they are sideways. Only the thickness of one step
-relative to another is found: the total depth of the stack is set by the caller (number of steps times the
-nominal step). No recorded Z, file name or log is used.
-"""
-
 import json
 import multiprocessing
 import os
@@ -20,35 +5,30 @@ from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import shared_memory
 from pathlib import Path
 
-BLOCK_NM = 8.0  # the images are averaged over square blocks of about this size before anything is compared
+BLOCK_NM = 8.0
 LAGS_NM = (
     8.0,
     16.0,
     32.0,
-)  # nominal separations whose likeness is turned into a distance
-DAMAGED = 6.0  # a slice this many spreads less like both its neighbours than usual is left out of the estimate
-SUSPECT = 4.0  # a step thicker than this many nominal steps is reported: more likely bad slices than milling
-SHIFTS = (0, 1, 2, 3, 4, 6, 8, 12, 16)  # sideways shifts of the ruler, in blocks
-CEILING_WINDOW = 15  # slices on either side for the local likeness of neighbours
-RULER_WINDOW = 32  # slices on either side over which the ruler is the median
+)
+DAMAGED = 6.0
+SUSPECT = 4.0
+SHIFTS = (0, 1, 2, 3, 4, 6, 8, 12, 16)
+CEILING_WINDOW = 15
+RULER_WINDOW = 32
 SMOOTH = 3.0
-MIN_SHARE = 0.02  # a step is never thinner than this share of the nominal step
-MIN_PIXELS = 500  # blocks two images must share to be compared
+MIN_SHARE = 0.02
+MIN_PIXELS = 500
 _SHARED = {}
 
 
 def settings(xy_nm, z_nm):
-    """(block in px, separations in slices) for a stack sampled at ``xy_nm`` with nominal step ``z_nm``."""
     block = max(1, round(BLOCK_NM / float(xy_nm)))
     lags = sorted({max(2, round(lag / float(z_nm))) for lag in LAGS_NM})
     return block, tuple(lags)
 
 
 def reduce(image, block):
-    """``image`` averaged over block x block px, float32; a block touching the outside is nan.
-
-    Outside is 255 for uint8, 65535 for uint16 and NaN for float32 (the "On Z" intermediate stacks).
-    """
     import numpy as np
 
     from .intensity import is_outside
@@ -73,12 +53,6 @@ def _correlation(a, b):
 
 
 def measure(planes, index, lags, shifts=SHIFTS):
-    """Likeness of plane ``index`` of ``planes`` [slice, y, x] with later planes.
-
-    Returns (along, sideways): ``along`` is its correlation with the planes 1 and ``lags`` further on;
-    ``sideways`` [axis, shift] its correlation with the next plane moved by ``shifts`` blocks in Y and in X.
-    The next plane is used, not the plane itself, so that the two pictures never share their noise.
-    """
     n = len(planes)
     a = planes[index]
     along = [_correlation(a, planes[index + lag]) if index + lag < n else float("nan") for lag in (1, *lags)]
@@ -93,13 +67,6 @@ def measure(planes, index, lags, shifts=SHIFTS):
 
 
 def damaged_slices(along):
-    """Slices that are unlike both their neighbours, in every channel: bool [slice].
-
-    A thick step makes one pair of neighbours unlike; a slice that is unlike the one before it and the one after
-    it is a bad picture (lost contrast, charging), and says nothing about distance. ``along`` as for
-    ``thickness``. A pair is unlike when its loss of likeness, against the local likeness of neighbours, is more
-    than DAMAGED robust spreads of that loss over the stack.
-    """
     import numpy as np
 
     along = np.asarray(along, float)
@@ -117,14 +84,13 @@ def damaged_slices(along):
 
 
 def _distances(along, sideways, lags, shifts_px):
-    """(index, lag, distance in px) for every pair of one channel, read off the local ruler."""
     import numpy as np
 
     n = len(along)
     ceiling = np.array([np.nanmedian(along[max(0, i - CEILING_WINDOW) : i + CEILING_WINDOW + 1, 0]) for i in range(n)])
     relative = sideways / sideways[:, :, :1]
     ruler = np.array([np.nanmedian(relative[max(0, i - RULER_WINDOW) : i + RULER_WINDOW + 1], 0) for i in range(n)])
-    ruler = np.minimum.accumulate(ruler, axis=2)  # likeness never rises with distance
+    ruler = np.minimum.accumulate(ruler, axis=2)
     index, lag_of, wanted = [], [], []
     for k, lag in enumerate(lags, 1):
         for i in range(n - lag):
@@ -139,7 +105,7 @@ def _distances(along, sideways, lags, shifts_px):
                     both.append(np.interp(-likeness, -curve, shifts_px))
                 elif curve[-2] - curve[-1] <= 0:
                     both.append(np.nan)
-                else:  # beyond the ruler: its last slope is continued
+                else:
                     both.append(
                         shifts_px[-1]
                         + (curve[-1] - likeness) * (shifts_px[-1] - shifts_px[-2]) / (curve[-2] - curve[-1])
@@ -152,7 +118,6 @@ def _distances(along, sideways, lags, shifts_px):
 
 
 def _solve(n, total, index, lag, wanted):
-    """Thickness of the n - 1 steps (sum ``total``) whose sums agree best with the pairs' distances."""
     import numpy as np
     from scipy.optimize import lsq_linear
     from scipy.sparse import coo_matrix, vstack
@@ -172,9 +137,9 @@ def _solve(n, total, index, lag, wanted):
         ),
         shape=(n - 3, n - 1),
     ).tocsr()
-    weight = 1.0 / np.sqrt(lag)  # a pair constrains the sum of `lag` thicknesses
+    weight = 1.0 / np.sqrt(lag)
     nominal = total / (n - 1)
-    wanted = wanted * nominal / np.median(wanted / lag)  # ruler px to about nm; the total is set below
+    wanted = wanted * nominal / np.median(wanted / lag)
     system = vstack(
         [
             span.multiply(weight[:, None]),
@@ -192,14 +157,6 @@ def _solve(n, total, index, lag, wanted):
 
 
 def thickness(along, sideways, total, lags, shifts_px, names=("InLens", "ESB")):
-    """Step thicknesses from the measurements of every channel (one or two).
-
-    ``along`` [channel, slice, 1 + lags] and ``sideways`` [channel, slice, axis, shift] as ``measure`` gives
-    them; ``names`` name the channels. Returns {name of each channel, "both"}: arrays of n - 1 thicknesses
-    that sum to ``total``; "both" is from all channels together (with one channel, that channel's).
-    Pairs with a damaged slice (``damaged_slices``) are not used; the steps next to it follow from the pairs
-    that span it.
-    """
     import numpy as np
 
     along, sideways = np.array(along, float), np.array(sideways, float)
@@ -248,7 +205,6 @@ def _measure(job):
 
 
 def _pool(workers):
-    """Processes for reading, measuring and blending; started fresh (spawn), as the caller may run threads."""
     return ProcessPoolExecutor(
         workers or max(1, min(96, len(os.sched_getaffinity(0)) // 2)),
         mp_context=multiprocessing.get_context("spawn"),
@@ -256,15 +212,6 @@ def _pool(workers):
 
 
 def estimate_depths(run, z_nm, *, xy_nm, stacks, workers=None):
-    """Estimate the depth of every slice of the finished run ``run`` and write ``depths.json`` there.
-
-    ``stacks`` maps a name to (folder, filenames in slice order) of each detector's aligned slices
-    (one or two); the slices are named as in the run's geometry.
-
-    ``z_nm`` is the nominal step; the stack is given a total depth of (slices - 1) * z_nm. ``xy_nm`` is the
-    pixel size. With two detectors thickness is estimated from each separately (their agreement is
-    reported) and from both together (used); with one, from it alone.
-    """
     import numpy as np
     import tifffile
 
@@ -365,13 +312,11 @@ def _blend(job):
     from .intensity import coding as code
     from .runner import tiff_options
 
-    folders, before, after, share, name, xy_nm, compress, coding = job  # before, after: slice positions
+    folders, before, after, share, name, xy_nm, compress, coding = job
     for stack, out, files, window in folders:
-        # The intermediate keeps fractions: blend in input units, round once, into the output type.
         values, valid = decode_intermediate(tifffile.imread(Path(stack) / files[before]), coding["input_bits"])
         if after is not None:
             other, other_valid = decode_intermediate(tifffile.imread(Path(stack) / files[after]), coding["input_bits"])
-            # In place (the planes are large): (1 − share)·a + share·b.
             values *= 1 - share
             other *= share
             values += other
@@ -382,17 +327,6 @@ def _blend(job):
 
 
 def export_even(run, folders, workers=None, compress=False, input_bits=8, bits=8, windows=None):
-    """Write aligned stacks of ``run`` resampled to evenly spaced depths (``depths.json`` must exist).
-
-    Each output slice is the blend, in proportion to depth, of the two aligned slices on either side of its
-    depth; a pixel outside either of them stays outside. XY is not touched. The spacing is the run's
-    nominal step. ``folders`` lists (aligned stack folder, output folder, aligned filenames in slice
-    order) of every detector to write; the spacing and names of the new slices are added to
-    ``depths.json`` as "even". Returns the output slice names. The aligned stacks are the run's
-    intermediate (fractions kept, see ``intensity.intermediate_coding``; other types are refused),
-    written as ``bits``-bit output; ``windows`` lists, per folder, the window of 16-bit input saved as
-    8-bit.
-    """
     import numpy as np
 
     run = Path(run)
@@ -420,7 +354,6 @@ def export_even(run, folders, workers=None, compress=False, input_bits=8, bits=8
         if share is None:
             jobs.append((folders, k, None, 0.0, name, xy_nm, compress, coding))
         elif share <= 1e-9 or share >= 1 - 1e-9:
-            # At an aligned slice (to rounding): a copy of it, so that a neighbour of no weight adds no padding.
             jobs.append((folders, k if share <= 1e-9 else k + 1, None, 0.0, name, xy_nm, compress, coding))
         else:
             jobs.append((folders, k, k + 1, share, name, xy_nm, compress, coding))

@@ -13,6 +13,13 @@ function parseViewerRequest() {
   return { datasetId, layerIds, libraryRoot, includeSegmentationVolume };
 }
 
+type EmbeddedViewer = ReturnType<
+  Awaited<typeof import("neuroglancer/unstable/ui/default_viewer.js")>["makeDefaultViewer"]
+>;
+type EmbeddedHashBinding = InstanceType<
+  Awaited<typeof import("neuroglancer/unstable/ui/url_hash_binding.js")>["UrlHashBinding"]
+>;
+
 export default function NeuroglancerViewerPage() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -20,11 +27,8 @@ export default function NeuroglancerViewerPage() {
   useEffect(() => {
     let disposed = false;
     let rafId: number | null = null;
-    // Neuroglancer's viewer and hash binding come from its unstable modules, which export no usable types.
-    /* eslint-disable @typescript-eslint/no-explicit-any */
-    let viewer: any = null;
-    let hashBinding: any = null;
-    /* eslint-enable @typescript-eslint/no-explicit-any */
+    let viewer: EmbeddedViewer | null = null;
+    let hashBinding: EmbeddedHashBinding | null = null;
     document.documentElement.classList.add("fastfibNeuroglancerRoot");
     document.body.classList.add("fastfibNeuroglancerBody");
 
@@ -90,16 +94,15 @@ export default function NeuroglancerViewerPage() {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       document.documentElement.classList.remove("fastfibNeuroglancerRoot");
       document.body.classList.remove("fastfibNeuroglancerBody");
-      try {
-        hashBinding?.dispose?.();
-      } catch {
-        // Ignore cleanup errors from the embedded viewer.
-      }
-      try {
-        viewer?.dispose?.();
-      } catch {
-        // Ignore cleanup errors from the embedded viewer.
-      }
+      const disposeSafely = (resource: { dispose?: () => void } | null) => {
+        try {
+          resource?.dispose?.();
+        } catch {
+          return;
+        }
+      };
+      disposeSafely(hashBinding);
+      disposeSafely(viewer);
     };
   }, []);
 

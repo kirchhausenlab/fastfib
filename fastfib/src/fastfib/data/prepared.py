@@ -1,12 +1,3 @@
-"""The small records data preparation writes beside the shards, as JSON.
-
-Three records describe a prepared volume: its layout (``metadata_<i>_<detector>.json``), its
-normalisation statistics (``global_stats_<i>.json``) and, inside every shard sample, where the patch
-sits (``metadata.json``). They are plain numbers, lists and paths, so they are written as JSON and
-reading them never runs code. Floats are written with their shortest exact representation: a value
-read back equals the value written.
-"""
-
 from __future__ import annotations
 
 import json
@@ -39,7 +30,6 @@ def _int_list(values) -> list[int]:
 
 
 def write_volume_metadata(path: str | os.PathLike, metadata: dict) -> None:
-    """The layout of one detector's volume: its files, shape and patch grid."""
     _write_json(
         path,
         {
@@ -50,7 +40,6 @@ def write_volume_metadata(path: str | os.PathLike, metadata: dict) -> None:
             "patch_shape": _int_list(metadata["patch_shape"]),
             "pad": [_int_list(pair) for pair in metadata["pad"]],
             "extra_pad": _int_list(metadata["extra_pad"]),
-            # Per axis, the coordinates of every patch position.
             "axes": [[_int_list(chunk) for chunk in axis] for axis in metadata["axes"]],
         },
     )
@@ -71,7 +60,6 @@ def read_volume_metadata(path: str | os.PathLike) -> dict:
 
 
 def write_global_stats(path: str | os.PathLike, stats: dict) -> None:
-    """Mean and standard deviation of each detector over the valid pixels of one volume."""
     _write_json(
         path,
         {"mean": [float(value) for value in stats["mean"]], "std": [float(value) for value in stats["std"]]},
@@ -84,7 +72,6 @@ def read_global_stats(path: str | os.PathLike) -> dict:
 
 
 def sample_metadata(experiment_index: int, z_coords, y_coords, x_coords) -> dict:
-    """The record stored with one shard sample (JSON values)."""
     return {
         "experiment_index": int(experiment_index),
         "z_coords": _int_list(z_coords),
@@ -94,7 +81,6 @@ def sample_metadata(experiment_index: int, z_coords, y_coords, x_coords) -> dict
 
 
 def decode_sample_metadata(value: bytes) -> dict:
-    """A shard sample's record; its coordinate lists come back as integer arrays."""
     record = json.loads(value)
     return {
         key: np.asarray(item, dtype=np.int64) if key.endswith(_COORDS_SUFFIX) else item for key, item in record.items()

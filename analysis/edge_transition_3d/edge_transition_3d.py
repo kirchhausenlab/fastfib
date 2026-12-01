@@ -1,11 +1,3 @@
-"""Standalone isotropic 3D edge-transition analysis.
-
-This is a deliberate three-dimensional extension of the one-dimensional
-transition estimator used by fibsem-fiji's Edge Transition Analysis.  A 3D
-gradient identifies sparse samples of edge surfaces, and each transition is
-measured along the local 3D gradient direction with trilinear interpolation.
-"""
-
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
@@ -26,12 +18,6 @@ Uint8Array = NDArray[np.uint8]
 
 @dataclass(frozen=True)
 class EdgeTransition3DParameters:
-    """Parameters for the isotropic 3D transition estimator.
-
-    All geometric distances are in voxels. ``voxel_size_nm`` only converts
-    reported transition widths to nanometers.
-    """
-
     lower_bound: float = 0.37
     upper_bound: float = 0.63
     voxel_size_nm: float = 1.0
@@ -85,8 +71,6 @@ class EdgeTransition3DParameters:
 
 @dataclass(frozen=True)
 class CropLayout:
-    """Outer crop and central accepted-core dimensions."""
-
     crop_size: int = 192
     core_size: int = 128
 
@@ -119,8 +103,6 @@ class CropLayout:
             parameters.subset_size // 2,
             parameters.direction_average_size // 2,
             int(math.ceil(parameters.neighbor_exclusion_radius)),
-            # One voxel beyond the farthest profile sample: trilinear interpolation reads the
-            # neighbor on the far side, so a sample on the crop's last voxel is not a complete one.
             int(np.max(np.abs(distances))) + 1,
         )
         if self.halo < required_halo:
@@ -130,12 +112,8 @@ class CropLayout:
 
 
 class UndefinedGradientDirectionError(RuntimeError):
-    """Signal that a crop contains selected edges with no usable direction."""
-
     def __init__(self, undefined_direction_count: int) -> None:
         self.undefined_direction_count = int(undefined_direction_count)
-        # Keep the integer as the sole exception argument so the exception can
-        # be serialized safely if it ever crosses a process boundary.
         super().__init__(self.undefined_direction_count)
 
     def __str__(self) -> str:
@@ -149,8 +127,6 @@ class UndefinedGradientDirectionError(RuntimeError):
 
 @dataclass(frozen=True)
 class EdgeTransition3DResult:
-    """Valid 3D edge transitions from one crop."""
-
     x_selected: IntArray
     y_selected: IntArray
     z_selected: IntArray
@@ -173,8 +149,6 @@ class EdgeTransition3DResult:
 
 @dataclass(frozen=True)
 class FixedGeometry3DResult:
-    """Secondary measurements retaining one row per primary reference edge."""
-
     x_reference: IntArray
     y_reference: IntArray
     z_reference: IntArray
@@ -201,7 +175,6 @@ class FixedGeometry3DResult:
 
 def _profile_distance_axis(section_length: int) -> IntArray:
     half_length = int(section_length) // 2
-    # Retain the upstream profile indexing convention.
     return np.arange(int(section_length), dtype=np.int64) - half_length + 1
 
 
@@ -219,7 +192,6 @@ def _as_float_volume(volume: ArrayLike) -> Float32Array:
 def compute_gradient_components_3d(
     volume: ArrayLike,
 ) -> tuple[Float32Array, Float32Array, Float32Array]:
-    """Return central-difference ``(gx, gy, gz)`` arrays in float32."""
 
     image = _as_float_volume(volume)
     gradient_x = np.zeros_like(image, dtype=np.float32)
@@ -237,7 +209,6 @@ def compute_gradient_magnitude_3d(
     gradient_y: ArrayLike,
     gradient_z: ArrayLike,
 ) -> Float32Array:
-    """Compute a 3D float32 gradient magnitude with bounded peak memory."""
 
     gx = np.asarray(gradient_x, dtype=np.float32)
     gy = np.asarray(gradient_y, dtype=np.float32)
@@ -282,7 +253,6 @@ def _select_edge_centers_3d(
     z_sorted: IntArray,
     exclusion_radius: float,
 ) -> tuple[IntArray, IntArray, IntArray]:
-    """Greedy 3D spherical neighbor exclusion using a spatial hash."""
 
     if x_sorted.size == 0:
         empty = np.empty(0, dtype=np.int64)
@@ -371,7 +341,6 @@ def _local_histogram_thresholds(
     *,
     batch_size: int = 64,
 ) -> tuple[Float64Array, Float64Array]:
-    """Calculate per-reference 3D histogram thresholds in bounded batches."""
 
     count = int(x.size)
     minimum_thresholds = np.full(count, math.nan, dtype=np.float64)
@@ -673,7 +642,6 @@ def analyze_edge_transitions_3d(
     parameters: EdgeTransition3DParameters | None = None,
     layout: CropLayout | None = None,
 ) -> EdgeTransition3DResult:
-    """Detect and measure 3D edge transitions inside a crop's central core."""
 
     settings = parameters or EdgeTransition3DParameters()
     crop_layout = layout or CropLayout()
@@ -844,7 +812,6 @@ def analyze_edge_transitions_at_fixed_geometry_3d(
     normal_z: ArrayLike,
     parameters: EdgeTransition3DParameters | None = None,
 ) -> FixedGeometry3DResult:
-    """Measure one secondary crop at primary 3D positions and normals."""
 
     settings = parameters or EdgeTransition3DParameters()
     settings.validate()
@@ -925,7 +892,6 @@ def select_result_rows_3d(
     result: EdgeTransition3DResult,
     selection_mask: ArrayLike,
 ) -> EdgeTransition3DResult:
-    """Return selected rows while preserving crop-level detection counts."""
 
     mask = np.asarray(selection_mask, dtype=np.bool_)
     if mask.shape != (result.valid_count,):
@@ -953,7 +919,6 @@ def fixed_geometry_valid_result_3d(
     fixed_result: FixedGeometry3DResult,
     template: EdgeTransition3DResult,
 ) -> EdgeTransition3DResult:
-    """Convert valid fixed-geometry rows to the standard result representation."""
 
     valid_mask = fixed_result.valid_mask
     return EdgeTransition3DResult(
@@ -978,7 +943,6 @@ def fixed_geometry_valid_result_3d(
 def combine_edge_transition_results_3d(
     results: Sequence[EdgeTransition3DResult],
 ) -> EdgeTransition3DResult:
-    """Concatenate valid rows from independently analyzed 3D crops."""
 
     if not results:
         raise ValueError("At least one crop result is required")

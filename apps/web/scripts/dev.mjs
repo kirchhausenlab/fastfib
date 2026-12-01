@@ -30,11 +30,6 @@ let frontend;
 
 const ACCESS_ENV = "FASTFIB_DEV_ACCESS";
 
-/**
- * Who may open this development FastFIB: "local" (this computer) or "network" (every computer that
- * can reach this one). FASTFIB_DEV_ACCESS answers in advance; otherwise a terminal is asked, and
- * anything without a terminal (scripts, tests) stays local.
- */
 async function chooseAccess() {
   const preset = (process.env[ACCESS_ENV] ?? "").trim().toLowerCase();
   if (preset === "local" || preset === "network") return preset;
@@ -92,9 +87,6 @@ async function chooseBackendPort(host, preferredPort, hasPinnedPort) {
   for (let offset = 0; offset <= maxOffset; offset += 1) {
     const candidate = preferredPort + offset;
     if (candidate > 65535) break;
-    // Probe for an available local port to avoid startup failures on common defaults.
-    // A tiny race remains between probing and bind, but this removes most conflicts.
-    // If a race still occurs, process monitoring below will fail fast.
     if (await isPortAvailable(host, candidate)) {
       return candidate;
     }
@@ -145,13 +137,11 @@ async function main() {
   const backendTarget = explicitBackendTarget ?? `http://${backendHost}:${selectedBackendPort}`;
   console.log(`[dev] API target: ${backendTarget}`);
 
-  // The root uv project, whose environment also runs the FastFIB stages.
   backend = startProcess(
     "uv",
     ["run", "fastfib-server", "--host", backendHost, "--port", String(selectedBackendPort), "--reload"],
     monorepoRoot,
   );
-  // Vite serves the page and forwards /api to the backend, which itself stays on this computer.
   frontend = startProcess("npm", ["run", "dev:ui"], webDir, {
     FASTFIB_DEV_API_TARGET: backendTarget,
     [ACCESS_ENV]: access,

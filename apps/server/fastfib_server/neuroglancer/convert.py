@@ -57,7 +57,6 @@ class ConversionCancelled(RuntimeError):
 
 
 def _env_flag(name: str) -> bool:
-    """An on/off environment setting (unset: off); any other value is an error."""
     raw = (os.environ.get(name) or "").strip().lower()
     if raw in {"", "0", "false", "no", "off"}:
         return False
@@ -67,7 +66,6 @@ def _env_flag(name: str) -> bool:
 
 
 def _env_int(name: str, default: int, *, minimum: int) -> int:
-    """An integer environment setting of at least ``minimum`` (unset: ``default``); anything else is an error."""
     raw = (os.environ.get(name) or "").strip()
     if not raw:
         return default
@@ -81,7 +79,6 @@ def _env_int(name: str, default: int, *, minimum: int) -> int:
 
 
 def _staging_ttl_seconds() -> int:
-    """Age after which a leftover staging folder is removed; 0 keeps them."""
     return _env_int("FASTFIB_NEUROGLANCER_STAGING_TTL_SECONDS", 24 * 60 * 60, minimum=0)
 
 
@@ -117,8 +114,6 @@ def _replaced_dir(library_root: Path, slug: str) -> Path:
 
 
 def _recover_replaced_datasets(library_root: Path, slug: str, final_dir: Path) -> None:
-    """Undo an overwrite that stopped between its two renames: the old dataset then sits under a
-    ``.replaced`` name. It goes back when the dataset is missing; otherwise it is a leftover."""
     with _slug_lock(library_root, slug):
         for candidate in sorted(library_root.glob(f".{slug}.replaced.*")):
             try:
@@ -133,9 +128,6 @@ def _recover_replaced_datasets(library_root: Path, slug: str, final_dir: Path) -
 
 
 def _install_dataset(staging_dir: Path, final_dir: Path, *, library_root: Path, slug: str, overwrite: bool) -> None:
-    """Move the finished conversion to its place. An existing dataset is replaced only on ``overwrite``
-    and only when an earlier conversion wrote it; it is renamed aside first, the new one moved in, and
-    only then deleted, so a failure at any point leaves a complete dataset."""
     with _slug_lock(library_root, slug):
         if not (final_dir.exists() or final_dir.is_symlink()):
             staging_dir.replace(final_dir)
@@ -158,8 +150,6 @@ def _install_dataset(staging_dir: Path, final_dir: Path, *, library_root: Path, 
 
 
 class _EitherEvent:
-    """Set when either event is set; stands in for a stop event."""
-
     def __init__(self, first: threading.Event | None, second: threading.Event) -> None:
         self.first, self.second = first, second
 
@@ -191,7 +181,7 @@ def _as_shape3(value: list[int] | tuple[int, int, int], *, name: str) -> tuple[i
     if len(value) != 3:
         raise ValueError(f"{name} must have exactly three values.")
     parsed = tuple(max(1, int(v)) for v in value)
-    return parsed  # type: ignore[return-value]
+    return parsed
 
 
 def _normal_shard_shape(chunks: tuple[int, int, int], shards: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -203,7 +193,7 @@ def _normal_shard_shape(chunks: tuple[int, int, int], shards: tuple[int, int, in
         if remainder:
             shard += chunk - remainder
         normalized.append(shard)
-    return tuple(normalized)  # type: ignore[return-value]
+    return tuple(normalized)
 
 
 def _normalized_chunk_and_shard_shapes(
@@ -227,8 +217,6 @@ def _region_nbytes(z_slice: slice, y_slice: slice, x_slice: slice, dtype: np.dty
     return _slice_len(z_slice) * _slice_len(y_slice) * _slice_len(x_slice) * np.dtype(dtype).itemsize
 
 
-# Threads that compress and write shards, and threads that read source planes and downsample;
-# chosen from measurements on this lab's network filesystem (docs/reference/neuroglancer.md).
 _DEFAULT_ENCODE_WORKERS = 16
 _DEFAULT_READ_WORKERS = 8
 
@@ -262,7 +250,7 @@ def _verification_regions(
                 for start, size, chunk in zip(starts, shape_zyx, chunk_shape_zyx, strict=True)
             )
         )
-    return regions  # type: ignore[return-value]
+    return regions
 
 
 def estimate_conversion_work_units(
@@ -306,8 +294,6 @@ def _scale_for_level(voxel_size_nm_xyz: dict[str, float], level: int) -> list[fl
 def _level_transformations(
     voxel_size_nm_xyz: dict[str, float], level: int, offset_zyx: tuple[int, int, int]
 ) -> list[dict[str, Any]]:
-    """A pyramid level's scale and, for a layer placed at an offset, its translation: the offset in nm,
-    the same on every level so all levels start where level 0 does. A layer at 0 keeps the scale only."""
     transformations: list[dict[str, Any]] = [{"type": "scale", "scale": _scale_for_level(voxel_size_nm_xyz, level)}]
     if any(offset_zyx):
         nm_zyx = (float(voxel_size_nm_xyz["z"]), float(voxel_size_nm_xyz["y"]), float(voxel_size_nm_xyz["x"]))
@@ -447,7 +433,6 @@ def _verify_level0_samples(
             )
 
 
-# Integer image types whose 2x2x2 sums fit exactly in a wider integer.
 _INTEGER_ACCUMULATORS = {
     np.dtype("uint8"): np.dtype("uint16"),
     np.dtype("int8"): np.dtype("int16"),
@@ -459,7 +444,6 @@ _INTEGER_ACCUMULATORS = {
 
 
 def _downsample_uint64_block(block: np.ndarray) -> np.ndarray:
-    """Exact overflow-free round-half-to-even 2x2x2 mean for uint64 arrays."""
     out_z = (block.shape[0] + 1) // 2
     out_y = (block.shape[1] + 1) // 2
     out_x = (block.shape[2] + 1) // 2
@@ -503,7 +487,6 @@ def _downsample_uint64_block(block: np.ndarray) -> np.ndarray:
 
 
 def _downsample_image_block(block: np.ndarray, dtype: np.dtype) -> np.ndarray:
-    """Mean of each 2x2x2 group (fewer at odd edges), rounded half to even for integer types."""
     dtype = np.dtype(dtype)
     if dtype in _INTEGER_ACCUMULATORS:
         return _downsample_integer_block(block, dtype)
@@ -532,7 +515,6 @@ def _downsample_image_block(block: np.ndarray, dtype: np.dtype) -> np.ndarray:
 
 
 def _pair_sums(values: np.ndarray, axis: int, acc_dtype: np.dtype) -> np.ndarray:
-    """Sums of neighbouring pairs along ``axis``; an odd last element stands alone."""
     size = values.shape[axis]
 
     def along(index: slice) -> tuple[slice, ...]:
@@ -545,15 +527,9 @@ def _pair_sums(values: np.ndarray, axis: int, acc_dtype: np.dtype) -> np.ndarray
 
 
 def _downsample_integer_block(block: np.ndarray, dtype: np.dtype) -> np.ndarray:
-    """The float64 mean, ``np.rint`` and cast for integer images, in exact integer arithmetic.
-
-    Sums are exact in the wider type, so their order does not matter. Every group holds a power
-    of two of voxels, so the mean is ``sum >> shift`` plus round-half-to-even on the remainder,
-    which is what ``np.rint`` does with the exact quotient; a mean never leaves the dtype range."""
     acc_dtype = _INTEGER_ACCUMULATORS[dtype]
     acc = _pair_sums(_pair_sums(_pair_sums(block, 0, acc_dtype), 1, acc_dtype), 2, acc_dtype)
     out = np.empty(acc.shape, dtype=dtype)
-    # On each axis, outputs average two inputs except the last of an odd size, which has one.
     axis_parts = [
         [(slice(0, size // 2), 1)] + ([(slice(size // 2, size // 2 + 1), 0)] if size % 2 else [])
         for size in block.shape
@@ -568,8 +544,6 @@ def _downsample_integer_block(block: np.ndarray, dtype: np.dtype) -> np.ndarray:
 
 
 def _rounded_shift(sums: np.ndarray, shift: int) -> np.ndarray:
-    """``np.rint(sums / 2**shift)`` for integer ``sums``, exactly: the floor quotient, plus one when
-    the remainder is over half, or exactly half with an odd quotient (round half to even)."""
     if shift == 0:
         return sums
     quotient = sums >> shift
@@ -580,11 +554,9 @@ def _rounded_shift(sums: np.ndarray, shift: int) -> np.ndarray:
 
 
 def _downsample_segmentation_nearest_block(block: np.ndarray, dtype: np.dtype) -> np.ndarray:
-    # Preserve label IDs by selecting a representative voxel instead of averaging.
     return block[::2, ::2, ::2].astype(dtype, copy=False)
 
 
-# Source rows per downsampling task; even, so every task owns whole 2x2x2 groups.
 _DOWNSAMPLE_BAND_ROWS = 64
 
 
@@ -596,7 +568,6 @@ def _load_slab(
     read_pool: ThreadPoolExecutor,
     stop_event: threading.Event | _EitherEvent | None,
 ) -> np.ndarray:
-    """Planes ``z_slice`` of the source, read in parallel into one array."""
     z0 = int(z_slice.start or 0)
     slab = np.empty((_slice_len(z_slice), *layer.shape_zyx[1:]), dtype=layer.dtype)
 
@@ -615,8 +586,6 @@ def _load_slab(
 
 
 def _downsample_block(block: np.ndarray, kind: str, pool: ThreadPoolExecutor) -> np.ndarray:
-    """One 2x pyramid step of ``block``, whose first plane has an even Z index, computed in bands
-    of whole 2x2x2 groups; each output voxel is the one the whole-block functions give."""
     dtype = np.dtype(block.dtype)
     out = np.empty(tuple((dim + 1) // 2 for dim in block.shape), dtype=dtype)
 
@@ -634,13 +603,6 @@ def _downsample_block(block: np.ndarray, kind: str, pool: ThreadPoolExecutor) ->
 
 
 class _PyramidSource:
-    """Reads the source one Z-slab at a time and derives every pyramid level from it.
-
-    Each level is computed from the stored values of the level below, as when it was read back
-    from Zarr. A level's last plane without its Z partner waits for the next slab, so every 2x2x2
-    group sees the same planes as a whole-array step; the final slab takes the odd remainder.
-    Slabs must be produced in order."""
-
     def __init__(
         self,
         layer: LayerValidation,
@@ -663,7 +625,6 @@ class _PyramidSource:
         self.produced = [0] * len(shapes)
 
     def produce(self, z_slice: slice, final: bool) -> list[np.ndarray]:
-        """The new planes of every level that slab ``z_slice`` completes (level 0 first)."""
         current = _load_slab(
             self.layer,
             z_slice,
@@ -710,11 +671,6 @@ def _write_pyramid(
     layer_index: int,
     mapped_planes: list[np.memmap] | None,
 ) -> None:
-    """Write every pyramid level in one pass over the source.
-
-    A producer thread reads slab k+1 (one shard deep) and derives its coarser planes while the
-    encode pool compresses and writes the shards of slab k; at most two slabs are held. Each level
-    collects planes until a full shard depth (or its end) and writes those shards whole."""
     _chunks, shard_shape = _normalized_chunk_and_shard_shapes(settings)
     shard_z = shard_shape[0]
     shapes = [tuple(int(dim) for dim in array.shape) for array in arrays]
@@ -772,7 +728,6 @@ def _write_pyramid(
                 if planes.shape[0]:
                     buffers[level].append(planes)
                 futures.extend(submit_ready(level, final))
-            # The previous slab finishes before the next one is read, bounding memory to two slabs.
             _wait_all(in_flight)
             if in_flight_report is not None and on_progress is not None:
                 on_progress(layer_index, *in_flight_report)
@@ -807,8 +762,8 @@ def _pyramid_shapes(shape: tuple[int, int, int]) -> list[tuple[int, int, int]]:
         next_shape = tuple(max(1, (dim + 1) // 2) for dim in current)
         if next_shape == current:
             break
-        shapes.append(next_shape)  # type: ignore[arg-type]
-        current = next_shape  # type: ignore[assignment]
+        shapes.append(next_shape)
+        current = next_shape
     return shapes
 
 
@@ -837,8 +792,6 @@ def _write_layer(
         layer_name=layer.name, levels=len(shapes), voxel_size_nm_xyz=voxel_size_nm_xyz, offset_zyx=layer.offset_zyx
     )
     group.attrs["ome"] = ome_metadata
-    # Keep multiscales mirrored at the group root for tools that still expect
-    # the pre-0.5 layout while Neuroglancer catches up across deployments.
     group.attrs["multiscales"] = ome_metadata["multiscales"]
 
     mapped_planes = _open_layer_memmaps(layer)
@@ -882,7 +835,6 @@ def _layer_manifest_entry(layer: LayerValidation, *, multiscale_levels: int) -> 
         "relative_path": layer.name,
         "dtype": layer.dtype.name,
         "shape_xyz": shape_xyz_dict(layer.shape_zyx),
-        # Voxels from the dataset's origin to the layer's first voxel (see validation.LayerInput).
         "offset_xyz": shape_xyz_dict(layer.offset_zyx),
         "multiscale_levels": multiscale_levels,
         "rendering": {
@@ -898,7 +850,6 @@ def _box_manifest_entry(box: BoxValidation) -> dict[str, Any]:
     return {
         "id": box.name,
         "name": box.name,
-        # Voxels from the dataset's origin to the box's first voxel, and its size (see validation.BoxInput).
         "offset_xyz": shape_xyz_dict(box.offset_zyx),
         "shape_xyz": shape_xyz_dict(box.shape_zyx),
     }
@@ -912,7 +863,6 @@ def _copy_layer_tiffs(
     on_progress: ProgressCallback | None,
     layer_index: int,
 ) -> None:
-    """Copy the TIFF files the layer was converted from, with their names; real copies, never links."""
     destination.mkdir(parents=True, exist_ok=True)
     for count, source in enumerate(layer.tiff_paths, start=1):
         _check_cancel(stop_event)
@@ -982,7 +932,6 @@ def convert_dataset(
 
     try:
         converted_layers: list[dict[str, Any] | None] = [None] * len(validation.layers)
-        # A failed layer stops the others at their next check instead of letting them finish.
         layer_failed = threading.Event()
         layer_stop = _EitherEvent(stop_event, layer_failed)
 
@@ -1048,12 +997,10 @@ def convert_dataset(
             except (OSError, ValueError):
                 pass
             else:
-                # Metadata given with the conversion wins; what was left empty keeps the dataset's existing value.
                 if not request.hashtags:
                     ready_manifest["hashtags"] = existing_manifest["hashtags"]
                 if not request.description:
                     ready_manifest["description"] = existing_manifest["description"]
-        # Written last: a ready manifest means everything else, TIFFs included, is complete.
         write_manifest(manifest_path(staging_dir, slug), ready_manifest)
 
         _install_dataset(staging_dir, final_dir, library_root=library_root, slug=slug, overwrite=request.overwrite)

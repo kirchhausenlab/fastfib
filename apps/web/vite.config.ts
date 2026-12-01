@@ -8,10 +8,6 @@ const webRoot = fileURLToPath(new URL(".", import.meta.url));
 const monorepoRoot = resolve(webRoot, "../..");
 const apiTarget = process.env.FASTFIB_DEV_API_TARGET ?? "http://127.0.0.1:8000";
 
-/**
- * Neuroglancer starts its workers with webpack's `new Worker(new URL(...))`; Vite needs `?worker` imports.
- * Each rewrite must match the installed Neuroglancer, or the build fails rather than ship broken workers.
- */
 function neuroglancerWorkerPlugin(): Plugin {
   const normalizeId = (id: string) => id.split("?")[0].replaceAll("\\", "/");
   const rewrites = [
@@ -82,8 +78,6 @@ export default defineConfig({
     ],
   },
   server: {
-    // This computer only, unless the developer chose the network (see scripts/dev.mjs). `--host` on
-    // the command line overrides either.
     host: process.env.FASTFIB_DEV_ACCESS === "network" ? true : "127.0.0.1",
     port: 5173,
     strictPort: true,

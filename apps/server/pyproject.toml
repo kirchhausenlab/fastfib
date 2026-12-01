@@ -1,7 +1,5 @@
 [project]
 name = "fastfib-server"
-# A FastFIB release is versioned by its tag (the VERSION file of a release; see fastfib.__version__).
-# These packages are not published on their own, so this number stays fixed.
 version = "0.0.0"
 description = "FastFIB infrastructure server (FastAPI API + serves web UI)"
 license = "MIT"
@@ -9,9 +7,7 @@ authors = [{ name = "Kirchhausen Lab" }]
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",
-  # Used directly by the shard writer (neuroglancer/shards.py), as zarr uses them: google-crc32c, numcodecs.
   "google-crc32c>=1.5",
-  # tifffile needs imagecodecs to read and write LZW- and otherwise compressed TIFFs.
   "imagecodecs>=2024.1.1",
   "numcodecs>=0.16",
   "numpy>=2.0",

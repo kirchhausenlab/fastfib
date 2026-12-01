@@ -1,6 +1,5 @@
 name: Pages
 
-# Publishes the user install page in site/ to https://kirchhausenlab.github.io/fastfib/
 on:
   push:
     branches: [main]

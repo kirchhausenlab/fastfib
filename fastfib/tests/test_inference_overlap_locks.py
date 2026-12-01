@@ -30,7 +30,6 @@ def make_task(shape, tmp: Path, *, patch: int = PATCH, overlap: int = OVERLAP, e
 
 
 def cores(task, *, patch: int = PATCH, extra: int = EXTRA):
-    """(core starts, region) of every patch in the grid, as inference computes them."""
     out = []
     for chunks in product(*task.metadata["axes"]):
         starts = [int(c[extra]) for c in chunks]
@@ -86,7 +85,6 @@ class OverlapLockTests(unittest.TestCase):
                 task.lock_file.unlink()
 
     def test_concurrent_overlapping_adds_are_not_lost(self) -> None:
-        # Two processes add every patch of the same grid many times; each voxel must end at the exact count.
         shape, repeats = (28, 28, 28), 300
         results = {}
         for use_locks in (False, True):
@@ -103,7 +101,6 @@ class OverlapLockTests(unittest.TestCase):
                 results[use_locks] = int((out != expected).sum())
                 make_task(shape, Path(tmp)).lock_file.unlink()
         self.assertEqual(results[True], 0)
-        # Without the locks the race shows up; this documents why the locks are there.
         self.assertGreater(results[False], 0)
 
 

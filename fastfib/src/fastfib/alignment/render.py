@@ -1,29 +1,15 @@
-"""Bounded-memory row-aware bilinear rendering of original TIFF intensities, on the GPU.
-
-Each output row is inverted to its source row once; the two contributing source rows are shifted
-in X with linear interpolation, then mixed in Y. Pixels without full support of valid (7x7-eroded)
-source pixels stay no-data.
-"""
-
 from .numerics import valid_mask
 
 import numpy as np
 
 
 def render(image, field, origin, shape, device, code=None, block_rows=1024):
-    """The image with its row field applied, on the frame ``origin``/``shape``; 255 where it has no pixel.
-
-    Rendered on the CUDA ``device`` in double precision, ``block_rows`` output rows at a time.
-    ``code`` (an ``intensity.Coding``) writes instead another type or bit depth from the unrounded
-    values, rounded once; the image may then also be uint16 (65535 = no data).
-    """
     if image.ndim != 2 or image.dtype not in (np.uint8, np.uint16) or (image.dtype == np.uint16 and code is None):
         raise ValueError("Rendering requires a uint8 XY plane (or uint16 with a coding)")
     return _render_on_device(image, field, origin, shape, device, block_rows, code)
 
 
 def _empty(shape, code):
-    """A plane of ``code`` with no pixels."""
     if code.dtype == "float32":
         return np.full(shape, np.nan, np.float32)
     return np.full(shape, code.missing, code.dtype)
@@ -53,15 +39,12 @@ def _render_on_device(image, field, origin, shape, device, block_rows, code):
             out = torch.as_tensor(np.ascontiguousarray(array), device=device)
             return out if dtype is None else out.to(dtype)
 
-        # torch has no general uint16 support: such planes go to the device as float64 (exact).
         pixels = tensor(image if image.dtype == np.uint8 else image.astype(np.float64), torch.float64)
         mask = tensor(valid_mask(image), torch.float64)
         x = tensor(x)
         if code is None:
             out = torch.full(tuple(shape), 255, dtype=torch.uint8, device=device)
         else:
-            # Integer codings are rounded and clipped in float64 on the device, then stored in a type
-            # that holds every value exactly (torch has no general uint16), and cast on the host.
             out = torch.as_tensor(
                 _empty(shape, code).astype(np.float32 if code.dtype == "float32" else np.int32), device=device
             )
@@ -96,7 +79,6 @@ def _render_on_device(image, field, origin, shape, device, block_rows, code):
 
 
 def _apply_on_device(code, values, valid):
-    """``intensity.apply`` on the device: the same float64 operations in the same order."""
     import torch
 
     if code.dtype == "float32":

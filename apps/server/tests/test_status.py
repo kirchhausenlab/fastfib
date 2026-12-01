@@ -26,9 +26,9 @@ cpuX bad values here
 
         self.assertEqual(set(parsed.keys()), {"cpu0", "cpu1"})
         self.assertEqual(parsed["cpu0"].total, 38)
-        self.assertEqual(parsed["cpu0"].idle, 7)  # idle(3) + iowait(4)
+        self.assertEqual(parsed["cpu0"].idle, 7)
         self.assertEqual(parsed["cpu1"].total, 55)
-        self.assertEqual(parsed["cpu1"].idle, 9)  # idle(4) + iowait(5)
+        self.assertEqual(parsed["cpu1"].idle, 9)
 
     def test_utilization_pct_clamps_to_bounds(self) -> None:
         self.assertEqual(status._utilization_pct(status.CpuSample(10, 1), status.CpuSample(10, 1)), 0.0)
@@ -99,7 +99,6 @@ class NvidiaGpuMemoryTests(unittest.TestCase):
                 {"index": 1, "name": "GPU-B", "memoryUsedMiB": 20, "memoryTotalMiB": 100},
             ],
         )
-        # A line that cannot be read is reported, not dropped.
         self.assertEqual(payload["error"], "nvidia-smi gave GPU lines that could not be read: invalid,row")
 
     def test_reads_a_gpu_name_with_commas(self) -> None:

@@ -41,7 +41,6 @@ def _build_cfg(
 
 
 def _base(cfg):
-    """The base model of ``cfg``'s network and train settings (the network is passed explicitly)."""
     return get_base_model(
         cfg.model_ndim,
         dict(cfg.model),

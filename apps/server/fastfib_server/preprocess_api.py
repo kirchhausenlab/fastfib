@@ -77,7 +77,7 @@ def preview_primary_endpoint(
     region_values = (x0, y0, x1, y1)
     if any(value is not None for value in region_values) and not all(value is not None for value in region_values):
         raise HTTPException(status_code=400, detail="Preview region requires x0, y0, x1, and y1 together.")
-    region = None if x0 is None else (int(x0), int(y0), int(x1), int(y1))  # type: ignore[arg-type]
+    region = None if x0 is None else (int(x0), int(y0), int(x1), int(y1))
 
     tiff_path = tiff_files[z]
     try:
@@ -218,20 +218,19 @@ class StartBboxAnalysisRequest(BaseModel):
 @dataclass
 class BboxJobState:
     job_id: str
-    # The client that started the job (X-FastFIB-ClientId); only it sees and cancels the job.
     owner_client_id: str
     dir_path: str
     cval: MaskCval
     total: int
     round_down_shapes: bool = False
     canonical_shape2d: tuple[int, int] | None = None
-    source: str = "detecting"  # detecting|reduced|full
+    source: str = "detecting"
     approximate: bool = False
     reduced_shape2d: tuple[int, int] | None = None
     safety_margin_reduced_px: int | None = None
     workers_used: int | None = None
     processed: int = 0
-    status: str = "running"  # running|completed|failed|canceled
+    status: str = "running"
     error: str | None = None
     runs: list[dict] | None = None
     created_at_ms: int = field(default_factory=_now_ms)
@@ -242,9 +241,7 @@ class BboxJobState:
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
-# Finished bounding-box jobs stay available this long; running ones always.
 BBOX_JOB_RETENTION_MS = 60 * 60 * 1000
-# Memory the bounding-box workers may use together.
 BBOX_MEMORY_BUDGET_BYTES = 2048 * 1024 * 1024
 
 _bbox_jobs: dict[str, BboxJobState] = {}
@@ -272,7 +269,6 @@ def _bounded_bbox_worker_count(
             rows_per_strip = int(page.rowsperstrip or page.shape[-2])
             decoded_bytes = rows_per_strip * int(page.shape[-1]) * itemsize
 
-    # One decoded chunk/page plus the comparison mask and process overhead.
     per_worker_bytes = 64 * 1024 * 1024 + 2 * decoded_bytes
     memory_limit = max(1, BBOX_MEMORY_BUDGET_BYTES // max(1, per_worker_bytes))
     return max(1, min(desired, memory_limit, len(paths)))
@@ -380,14 +376,14 @@ def _run_bbox_job(job: BboxJobState, paths: list[Path], *, workers: int | None) 
         submit_more()
         while pending:
             _chunk_len, async_result = pending[0]
-            while not async_result.ready():  # type: ignore[attr-defined]
+            while not async_result.ready():
                 with job.lock:
                     cancelled = job.cancel_requested
                 if cancelled:
                     pool.terminate()
                     pool.join()
                     return
-                async_result.wait(timeout=0.05)  # type: ignore[attr-defined]
+                async_result.wait(timeout=0.05)
 
             with job.lock:
                 cancelled = job.cancel_requested
@@ -397,7 +393,7 @@ def _run_bbox_job(job: BboxJobState, paths: list[Path], *, workers: int | None) 
                 return
 
             pending.popleft()
-            chunk_bboxes = async_result.get()  # type: ignore[attr-defined]
+            chunk_bboxes = async_result.get()
             bboxes.extend(chunk_bboxes)
             submit_more()
 
@@ -432,8 +428,8 @@ def _run_bbox_job(job: BboxJobState, paths: list[Path], *, workers: int | None) 
             job.finished_at_ms = _now_ms()
         try:
             if pool is not None:
-                pool.terminate()  # type: ignore[has-type]
-                pool.join()  # type: ignore[has-type]
+                pool.terminate()
+                pool.join()
         except Exception:
             pass
     finally:

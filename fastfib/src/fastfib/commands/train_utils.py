@@ -9,11 +9,10 @@ from fastfib.optim.optim import get_lr
 
 
 class NonFiniteTrainingError(RuntimeError):
-    """A training loss or gradient became non-finite; the run stops."""
+    pass
 
 
 def resolve_load_ckpt_path(load_ckpt_path) -> str:
-    """The checkpoint a run resumes from ("" when it does not resume); a set path must exist."""
     if not load_ckpt_path:
         return ""
     ckpt_path = Path(load_ckpt_path)

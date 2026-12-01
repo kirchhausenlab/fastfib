@@ -1,16 +1,9 @@
-"""Fine-fit row path: exact 1D dynamic programs on a grid of states, one axis at a time.
-
-Each axis is optimized with the other held fixed (X on a 0.1-px grid, then Y on a 0.05-px grid
-with a monotone vertical mapping), until the path stops changing.
-"""
-
 import numpy as np
 
 from scipy.interpolate import RectBivariateSpline
 
 
 def one_axis(scores, states, centers, cost, vertical=False, min_scale=0.05):
-    """Best path through ``scores`` [row, state] with cost per unit of change between rows."""
     n, m = scores.shape
     ds = float(states[1] - states[0])
     index = np.arange(m, dtype=np.int32)
@@ -46,10 +39,6 @@ def one_axis(scores, states, centers, cost, vertical=False, min_scale=0.05):
 
 
 def solve(scores, centers, initial, radius, alpha=0.03, floor=0.2, max_iterations=30):
-    """(path [n, 2], record) from ``initial`` by alternating exact axis programs.
-
-    Raises ValueError when an iteration makes the objective worse.
-    """
     axis = np.arange(-radius, radius + 1, dtype=float)
     splines = [RectBivariateSpline(axis, axis, row) for row in scores]
     spacing = np.diff(centers)
@@ -67,8 +56,6 @@ def solve(scores, centers, initial, radius, alpha=0.03, floor=0.2, max_iteration
         for dimension, ds in [(1, 0.1), (0, 0.05)]:
             states = np.linspace(-radius, radius, round(2 * radius / ds) + 1)
 
-            # One call per strip for its whole line of states: the same evaluation as point by
-            # point (identical numbers), without the per-point overhead.
             lines = np.stack(
                 [
                     s(f[0], states, grid=True)[0] if dimension == 1 else s(states, f[1], grid=True)[:, 0]

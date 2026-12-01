@@ -1,11 +1,3 @@
-"""Preprocess intensity conversion: input type → 8-bit or 16-bit output, with the mask at the type maximum.
-
-Every valid pixel goes through one affine map ``f = scale·x + offset`` in output units, is rounded
-once and clipped to ``0 … M − 1``; masked pixels become ``M`` (255 or 65535). Exact maps keep the
-input values (shifted for signed types, ×257 for 8 → 16); windowed maps stretch the stack's own
-``lo … hi`` (quantiles of its valid pixels) to ``0 … M − 1``. Invert LUT mirrors the map.
-"""
-
 from __future__ import annotations
 
 import math
@@ -22,7 +14,6 @@ FLOAT_HISTOGRAM_BINS = 1 << 20
 
 
 def quantiles_problem(quantiles: tuple[float, float], label: str = "Window quantiles") -> str | None:
-    """Why a (lower, upper) quantile pair cannot be used, or None."""
     lower, upper = quantiles
     if not (math.isfinite(lower) and math.isfinite(upper) and 0.0 <= lower < upper <= 1.0):
         return f"{label} must be finite and satisfy 0 ≤ lower < upper ≤ 1."
@@ -34,7 +25,6 @@ def output_mask_value(bits: int) -> int:
 
 
 def input_bits(dtype: np.dtype) -> int | None:
-    """8 or 16 for integer inputs, None for float32 (no bit depth of its own)."""
     dtype = np.dtype(dtype)
     if dtype in (np.dtype(np.uint8), np.dtype(np.int8)):
         return 8
@@ -46,12 +36,10 @@ def input_bits(dtype: np.dtype) -> int | None:
 
 
 def default_output_bits(dtype: np.dtype) -> int:
-    """ "Remain" for integer inputs; 16-bit for float32."""
     return input_bits(dtype) or 16
 
 
 def needs_window(dtype: np.dtype, bits: int) -> bool:
-    """Only 16-bit integer → 8-bit and float32 → either are stretched by a window."""
     source = input_bits(dtype)
     return source is None or (source == 16 and bits == 8)
 
@@ -90,7 +78,6 @@ class Mapping:
 
     @property
     def top(self) -> int:
-        """Largest valid output value."""
         return self.mask_value - 1
 
     @property
@@ -145,10 +132,6 @@ def plan_mapping(dtype: np.dtype, bits: int, *, invert: bool, window: Window | N
 
 
 def integer_tables(mapping: Mapping, cval: MaskCval) -> tuple[np.ndarray, np.ndarray]:
-    """For integer input: the final output value and the unrounded float32 value of every input value.
-
-    Indexed by ``x − min(dtype)``. The float table holds NaN at the cval, for the resize path.
-    """
     info = np.iinfo(mapping.input_dtype)
     values = np.arange(info.min, info.max + 1, dtype=np.float64)
     exact = values * mapping.scale + mapping.offset
@@ -161,7 +144,6 @@ def integer_tables(mapping: Mapping, cval: MaskCval) -> tuple[np.ndarray, np.nda
 
 
 def table_index(array: np.ndarray) -> np.ndarray:
-    """Input values as indices into ``integer_tables`` (signed types shifted to start at 0)."""
     dtype = array.dtype
     if dtype == np.dtype(np.int8):
         return array.view(np.uint8) ^ np.uint8(0x80)
@@ -171,11 +153,6 @@ def table_index(array: np.ndarray) -> np.ndarray:
 
 
 def to_output_units(array: np.ndarray, mapping: Mapping, cval: MaskCval) -> np.ndarray:
-    """Float input → unrounded output units (float32), NaN where masked.
-
-    Computed in float64: with a large offset (data around 1000 stretched to 0…65534) the offset is
-    ~10⁸, and float32 would lose the fraction of a level in the cancellation.
-    """
     values = array.astype(np.float64)
     values *= mapping.scale
     values += mapping.offset
@@ -187,7 +164,6 @@ def to_output_units(array: np.ndarray, mapping: Mapping, cval: MaskCval) -> np.n
 
 
 def finish(values: np.ndarray, mapping: Mapping) -> np.ndarray:
-    """Round once, clip to the valid range, and give NaN (masked) pixels the mask value."""
     masked = np.isnan(values)
     np.rint(values, out=values)
     np.clip(values, 0, mapping.top, out=values)
@@ -196,7 +172,6 @@ def finish(values: np.ndarray, mapping: Mapping) -> np.ndarray:
 
 
 def saturating_input(mapping: Mapping, cval: MaskCval) -> int | None:
-    """For exact maps: the input value that lands on the mask value and is moved down one level."""
     if mapping.window is not None:
         return None
     info = np.iinfo(mapping.input_dtype)
@@ -209,7 +184,6 @@ def saturating_input(mapping: Mapping, cval: MaskCval) -> int | None:
 
 
 def _quantile_index(counts: np.ndarray, total: int, q: float) -> int:
-    """Index of the first bin whose cumulative count reaches ``q·total``."""
     cumulative = np.cumsum(counts)
     target = max(1, math.ceil(q * total))
     return int(np.searchsorted(cumulative, target, side="left"))
@@ -225,8 +199,6 @@ def compute_window(
     workers: int,
     stop: Callable[[], bool] = lambda: False,
 ) -> Window:
-    """The stack's intensity window from its valid pixels: exact for 16-bit integers (one read),
-    two reads for float32 (exact min/max, then a fixed-width histogram)."""
     lower_q, upper_q = (float(quantiles[0]), float(quantiles[1]))
     if not (0.0 <= lower_q < upper_q <= 1.0):
         raise ValueError("Quantiles must satisfy 0 ≤ lower < upper ≤ 1.")
@@ -278,7 +250,6 @@ def compute_window(
         total = int(counts.sum())
         lo_index = _quantile_index(counts, total, lower_q)
         hi_index = _quantile_index(counts, total, upper_q)
-        # Bin centres; the bins are 2⁻²⁰ of the stack's range wide.
         lo, hi = low + (lo_index + 0.5) * width, low + (hi_index + 0.5) * width
         lo, hi = (low, hi) if lower_q == 0.0 else (lo, hi)
         lo, hi = (lo, high) if upper_q == 1.0 else (lo, hi)

@@ -1,7 +1,5 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 publishes a GitHub release that the Linux
-# installer and the launcher's update check download from.
 on:
   push:
     tags: ["v*"]

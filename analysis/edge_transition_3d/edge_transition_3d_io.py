@@ -1,5 +1,3 @@
-"""TIFF-volume sampling, parallel execution, and exports for 3D transitions."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -38,8 +36,6 @@ SECONDARY_LABEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 @dataclass(frozen=True)
 class CropSpec:
-    """One deterministic outer-crop location in global volume coordinates."""
-
     crop_index: int
     x_start: int
     y_start: int
@@ -72,8 +68,6 @@ class CropAnalysisRecord:
 
 @dataclass(frozen=True)
 class CropAttemptRecord:
-    """Audit row for one deterministic crop proposal."""
-
     proposal_index: int
     x_start: int
     y_start: int
@@ -243,7 +237,6 @@ _WORKER_CONFIG: _WorkerConfig | None = None
 
 
 def discover_tiff_files(input_folder: str | Path) -> list[Path]:
-    """Return lexically sorted .tif/.tiff files directly inside a folder."""
 
     folder = Path(input_folder).expanduser().resolve()
     if not folder.is_dir():
@@ -272,8 +265,6 @@ def _inspect_plane(path: str) -> tuple[str, _PlaneMetadata]:
             metadata = _PlaneMetadata(
                 shape_yx=(int(shape[0]), int(shape[1])),
                 dtype=str(page.dtype),
-                # The byte order is the file's, not this computer's: the pixel block is later mapped
-                # straight from the file, and tifffile reports the page's dtype in native order.
                 dtype_string=page.dtype.newbyteorder(tiff.byteorder).str,
                 memmap_offset=(
                     int(page.dataoffsets[0]) if page.is_memmappable and len(page.dataoffsets) == 1 else None
@@ -394,7 +385,6 @@ def normalize_sampling_roi(
     sampling_roi: Sequence[int] | None,
     volume_shape_zyx: Sequence[int],
 ) -> tuple[int, int, int, int, int, int]:
-    """Validate an ``(x, y, z, width, height, depth)`` sampling box."""
 
     depth, height, width = (int(value) for value in volume_shape_zyx)
     if sampling_roi is None:
@@ -421,7 +411,6 @@ def generate_random_crop_specs(
     number_of_crops: int,
     random_seed: int,
 ) -> list[CropSpec]:
-    """Generate unique, reproducible crop starts entirely inside the ROI."""
 
     if isinstance(number_of_crops, bool) or not isinstance(number_of_crops, Integral):
         raise TypeError("number_of_crops must be a positive integer")
@@ -473,8 +462,6 @@ def _read_plane_region(
     size: int,
 ) -> NDArray[np.float32]:
     if memmap_offset is not None:
-        # Metadata validation already parsed this TIFF. Mapping the contiguous
-        # pixel block directly avoids parsing 192 TIFF headers for every crop.
         plane = np.memmap(
             path,
             dtype=np.dtype(dtype_string),
@@ -501,7 +488,6 @@ def read_volume_crop(
     spec: CropSpec,
     crop_size: int,
 ) -> NDArray[np.float32]:
-    """Read one float32 ``(z, y, x)`` crop without loading whole TIFF planes."""
 
     stop = spec.z_start + crop_size
     paths = dataset.paths[spec.z_start : stop]
@@ -539,7 +525,7 @@ def _initialize_worker(config: _WorkerConfig) -> None:
 
 def _analyze_crop_job(spec: CropSpec) -> _CropJobResult:
     config = _WORKER_CONFIG
-    if config is None:  # pragma: no cover - defensive worker guard
+    if config is None:
         raise RuntimeError("3D crop worker was not initialized")
 
     read_start = perf_counter()
@@ -686,7 +672,7 @@ def _run_crop_jobs(
     else:
         executor.shutdown(wait=True)
 
-    if len(ordered) != len(specs):  # pragma: no cover - defensive executor guard
+    if len(ordered) != len(specs):
         raise RuntimeError("Parallel analysis did not return every 3D crop")
     return [ordered[spec.crop_index] for spec in specs]
 
@@ -701,7 +687,6 @@ def _run_crop_jobs_with_replacements(
     config: _WorkerConfig,
     worker_limit: int,
 ) -> tuple[list[_AnalyzedCrop], list[CropAttemptRecord]]:
-    """Analyze deterministic proposals until ``target_crop_count`` are accepted."""
 
     accepted: list[_AnalyzedCrop] = []
     attempts: list[tuple[_CropJobResult, int | None, bool]] = []
@@ -762,7 +747,7 @@ def _run_crop_jobs_with_replacements(
         rejected = isinstance(result, _RejectedCrop)
         replacement_origin = origin if is_replacement else None
         if rejected:
-            if origin is None:  # pragma: no cover - defensive bookkeeping guard
+            if origin is None:
                 raise RuntimeError("Rejected crop is missing its replacement origin")
             final_accepted = final_replacement_by_origin[origin]
             undefined_count = result.undefined_direction_count
@@ -913,7 +898,7 @@ def _secondary_crop_records(
 def _write_dataclass_csv(path: Path, records: Sequence[object]) -> None:
     if not records:
         raise ValueError("Cannot write an empty record table")
-    fieldnames = list(records[0].__dataclass_fields__)  # type: ignore[attr-defined]
+    fieldnames = list(records[0].__dataclass_fields__)
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
@@ -1154,7 +1139,7 @@ def _get_pyplot():
 
         matplotlib.use("Agg")
         from matplotlib import pyplot as plt
-    except ImportError as error:  # pragma: no cover - minimal environment only
+    except ImportError as error:
         raise ImportError("Plot export requires matplotlib") from error
     return plt
 
@@ -1429,12 +1414,6 @@ def analyze_volume_folders(
     core_size: int = 128,
     max_crop_attempts: int | None = None,
 ) -> VolumeAnalysisRecord:
-    """Analyze a fixed count of accepted random 3D crops from TIFF volumes.
-
-    A proposal containing any selected edge with an undefined averaged-gradient
-    direction is rejected in full. Sampling then continues deterministically from
-    the same seeded sequence until ``number_of_crops`` have been accepted.
-    """
 
     pipeline_start = perf_counter()
     timings: dict[str, float] = {}

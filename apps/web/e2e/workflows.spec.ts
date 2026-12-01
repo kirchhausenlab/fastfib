@@ -9,7 +9,6 @@ async function expectNoAccessibilityViolations(page: Page) {
   expect(violations, JSON.stringify(violations, null, 2)).toEqual([]);
 }
 
-/** A folder as /api/align/validate-datasets reports it. */
 const datasetItem = (path: string) => ({
   path,
   resolvedPath: path,
@@ -20,7 +19,6 @@ const datasetItem = (path: string) => ({
   dtype: "uint8",
 });
 
-/** Only the API is mocked; the app's own modules (such as /src/api/) load from Vite. */
 const isApiRequest = (url: URL) => url.pathname.startsWith("/api/");
 
 async function mockApi(page: Page) {
@@ -94,7 +92,6 @@ async function mockApi(page: Page) {
     }
     if (path === "/api/jobs/denoise/bundled-models") {
       return route.fulfill({
-        // This mock bundles only the 3D SE → BSE models, so 2D and BSE → SE show as unavailable.
         json: (["3d"] as const).flatMap((dimension) =>
           (
             [
@@ -519,7 +516,6 @@ test("preprocess validates a set and queues the ROI save", async ({ page }, test
   await expect(page.getByRole("heading", { name: "3) Make changes to the data" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "4) Choose where to save" })).toBeVisible();
   await expect(page.getByText("XYZ shape: 1024 x 768 x 100", { exact: true })).toBeVisible();
-  // The validated detector set stays above the preprocessing steps and can be collapsed.
   await expect(page.getByRole("heading", { name: "Sets of paired detectors" })).toBeVisible();
   await page.getByRole("button", { name: "Collapse" }).click();
   await expect(page.getByRole("button", { name: "Expand" })).toHaveAttribute("aria-expanded", "false");
@@ -527,7 +523,6 @@ test("preprocess validates a set and queues the ROI save", async ({ page }, test
   await page.getByRole("button", { name: "Expand" }).click();
   await expect(page.getByText("Selected ROI bounds", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Save outputs", { exact: true })).toHaveCount(0);
-  // Resizing is off unless asked for; its factors wait, disabled, at 2.0.
   await expect(page.getByRole("checkbox", { name: "Resize the XY planes" })).not.toBeChecked();
   await expect(page.getByRole("spinbutton", { name: "X scale factor" })).toHaveValue("2.0");
   await expect(page.getByRole("spinbutton", { name: "Y scale factor" })).toHaveValue("2.0");
@@ -536,7 +531,6 @@ test("preprocess validates a set and queues the ROI save", async ({ page }, test
   await expect(outputRow.getByText("Save", { exact: true })).toBeVisible();
   await expect(outputRow.getByText("/raw", { exact: true })).toBeVisible();
   await expect(outputRow.getByText("to", { exact: true })).toBeVisible();
-  // 16-bit data: remain by default, masked pixels at 65535, and the cval pre-filled from the first pixel.
   await expect(page.getByText("Your data is 16-bit (uint16).", { exact: true })).toBeVisible();
   await expect(page.getByRole("radio", { name: "Remain in 16-bit" })).toHaveAttribute("aria-checked", "true");
   await expect(
@@ -603,7 +597,6 @@ test("neuroglancer converts and browses the library", async ({ page }, testInfo)
   await expect(page.getByRole("button", { name: "Queue" })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Description (Markdown)" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Hashtags" })).toBeVisible();
-  // TIFF copies are off unless asked for.
   await expect(page.getByRole("checkbox", { name: "Include TIFFs" })).not.toBeChecked();
   await page.getByText("Advanced options", { exact: true }).click();
   await expect(page.getByRole("spinbutton", { name: "Compression level" })).toBeVisible();
@@ -612,7 +605,6 @@ test("neuroglancer converts and browses the library", async ({ page }, testInfo)
   await expect(page.getByRole("spinbutton", { name: "Compression level" })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Compressor" }).selectOption("zstd");
   await page.screenshot({ path: "test-results/neuroglancer-convert-light-wide.png", fullPage: true });
-  // A segmentation layer takes a color; a box marks a region without data.
   await page.getByRole("button", { name: "Add layer" }).click();
   await page.getByRole("combobox", { name: /^Type/ }).nth(1).selectOption("segmentation");
   await page.getByRole("textbox", { name: /^Color/ }).fill("#f28c28");
@@ -635,7 +627,6 @@ test("neuroglancer converts and browses the library", async ({ page }, testInfo)
   await expect(page.getByText("Segmentation 3D helper", { exact: true })).toBeVisible();
   await expect(page.getByText("09/03/26", { exact: true })).toBeVisible();
   await expect(page.getByText("5x5x10nm - 1024 x 1024 x 300 voxels", { exact: true })).toBeVisible();
-  // Several image layers: the second (usually denoised) comes first; segmentation covers are skipped.
   const cellPreview = page.locator("a[data-mode]");
   await expect(cellPreview).toHaveAttribute(
     "href",
@@ -734,9 +725,7 @@ test("denoise submits the chosen output intensity quantiles", async ({ page }, t
   }
   await workflow.getByRole("button", { name: "Validate" }).click();
   await expect(workflow.getByRole("heading", { name: "Denoising workflow", exact: true })).toBeVisible();
-  // Every model: Deblur off, strength at its sigma_max, output quantiles 0.01 / 0.98.
   const enable = workflow.getByRole("checkbox", { name: "Enable" });
-  // One strength per axis of the model (Z, Y, X for 3D).
   const strength = workflow.getByRole("spinbutton", { name: "Strength Z (px)" });
   await expect(workflow.getByRole("radio", { name: "1 nm" })).toBeChecked();
   await expect(workflow.getByRole("radio", { name: "BSE → SE" })).toBeDisabled();
@@ -771,7 +760,6 @@ test("denoise submits the chosen output intensity quantiles", async ({ page }, t
 
   await lower.fill("0.001");
   await upper.fill("0.999");
-  // Anisotropic: less along Z.
   await workflow.getByRole("spinbutton", { name: "Strength Z (px)" }).fill("0");
   await workflow.getByRole("spinbutton", { name: "Strength Y (px)" }).fill("3");
   await workflow.getByRole("spinbutton", { name: "Strength X (px)" }).fill("3");
@@ -1017,7 +1005,6 @@ test("pretrain is set apart in the menu and trains from validated sets", async (
 
   await page.goto("/");
   const primaryNav = page.getByRole("navigation", { name: "Primary" });
-  // Pretrain comes last, after a divider.
   await expect(primaryNav.locator(':scope > span[aria-hidden="true"]')).toHaveCount(1);
   await expect(primaryNav.getByRole("link").last()).toHaveText("Pretrain");
   await primaryNav.getByRole("link", { name: "Pretrain" }).click();
@@ -1032,12 +1019,10 @@ test("pretrain is set apart in the menu and trains from validated sets", async (
   }
   await workflow.getByRole("button", { name: "Validate" }).click();
   await expect(workflow.getByRole("heading", { name: "Pretraining workflow", exact: true })).toBeVisible();
-  // The validated sets start collapsed.
   await expect(workflow.getByRole("button", { name: "Expand" })).toBeVisible();
 
   const baseSteps = workflow.getByRole("spinbutton", { name: "Base steps" });
   const deblurSteps = workflow.getByRole("spinbutton", { name: "Deblur steps" });
-  // sigma_max per axis (Z, Y, X for 3D).
   const sigma = workflow.getByRole("spinbutton", { name: "Deblur sigma_max Z (px)" });
   const fillSigma = async (values: string[]) => {
     for (const [idx, axis] of ["Z", "Y", "X"].slice(3 - values.length).entries()) {
@@ -1047,7 +1032,6 @@ test("pretrain is set apart in the menu and trains from validated sets", async (
   const run = workflow.getByRole("button", { name: "Run", exact: true });
   await expect(baseSteps).toHaveValue("100000");
   await expect(deblurSteps).toHaveValue("100000");
-  // sigma_max has no default: Run asks for it.
   await expect(sigma).toHaveValue("");
   await run.click();
   await expect(workflow.getByRole("alert").filter({ hasText: /^Set the deblur sigma_max/ })).toBeVisible();
@@ -1055,7 +1039,6 @@ test("pretrain is set apart in the menu and trains from validated sets", async (
 
   await workflow.getByRole("radio", { name: "2D" }).click();
   await expect(baseSteps).toHaveValue("20000");
-  // Deblur starts off for 2D; turning it on shows the warning next to it.
   const deblurBox = workflow.getByRole("checkbox", { name: "Deblur" });
   const warning = workflow.getByText(
     "2D deblur models have not given good results in our tests. Train one at your own risk.",
@@ -1069,11 +1052,9 @@ test("pretrain is set apart in the menu and trains from validated sets", async (
   await workflow.getByRole("radio", { name: "3D" }).click();
   await expect(baseSteps).toHaveValue("100000");
   await expect(deblurBox).toBeChecked();
-  // Changing the dimension empties sigma_max: it has one value per axis of the model.
   await expect(sigma).toHaveValue("");
   await fillSigma(["2", "6", "6"]);
 
-  // Deblur alone trains on an existing base model.
   await workflow.getByRole("checkbox", { name: "Base" }).uncheck();
   await run.click();
   await expect(

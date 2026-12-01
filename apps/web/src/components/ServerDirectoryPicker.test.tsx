@@ -42,14 +42,12 @@ it("opens a folder with Enter and selects it with Space", async () => {
 
   const folder = await screen.findByRole("button", { name: "data/" });
   folder.focus();
-  // Space is a click: in a file picker a folder is not a choice, so nothing is opened or chosen.
   await user.keyboard(" ");
   expect(fs.fetchFsList.mock.calls.every(([params]) => params.path === "/")).toBe(true);
 
   await user.keyboard("{Enter}");
   await waitFor(() => expect(fs.fetchFsList.mock.calls.some(([params]) => params.path === "/data")).toBe(true));
 
-  // Enter on a file chooses it, as a double-click does.
   const file = await screen.findByRole("button", { name: "model.pt" });
   file.focus();
   await user.keyboard("{Enter}");
@@ -94,7 +92,6 @@ it("ignores aborted effect fetches and stale navigateTo / loadNextPage responses
   await waitFor(() => expect(pending).toHaveLength(1));
   const slowReq = pending[0];
 
-  // Switching to a new path aborts the slow initial request; rejecting it must not show an error alert.
   rerender(<ServerDirectoryPicker open initialPath="/fast" onClose={vi.fn()} onSelect={vi.fn()} />);
   await waitFor(() => expect(pending).toHaveLength(2));
   expect(slowReq.signal?.aborted).toBe(true);
@@ -112,7 +109,6 @@ it("ignores aborted effect fetches and stale navigateTo / loadNextPage responses
   expect(await screen.findByRole("button", { name: "fast-dir/" })).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-  // Trigger loadNextPage via scroll, then navigate away before page 2 resolves.
   const table = screen.getByRole("table", { name: "Directories" });
   Object.defineProperty(table, "scrollHeight", { value: 1000, configurable: true });
   Object.defineProperty(table, "clientHeight", { value: 500, configurable: true });
@@ -122,7 +118,6 @@ it("ignores aborted effect fetches and stale navigateTo / loadNextPage responses
   const page2Req = pending[2];
   expect(page2Req.page).toBe(2);
 
-  // Navigate to /other while page 2 is still in flight.
   const input = screen.getByRole("textbox", { name: "Current directory" });
   await user.clear(input);
   await user.type(input, "/other{Enter}");
@@ -134,7 +129,6 @@ it("ignores aborted effect fetches and stale navigateTo / loadNextPage responses
   });
   expect(await screen.findByRole("button", { name: "other-dir/" })).toBeInTheDocument();
 
-  // Late resolution of stale page 2 must NOT append old items into /other.
   await act(async () => {
     page2Req.resolve({
       ...listing("/fast", [{ name: "stale-page2", isDir: true }]),
@@ -160,7 +154,6 @@ it("clears failedBookmark on subsequent non-bookmark navigation", async () => {
   await user.click(screen.getByRole("menuitem", { name: "/missing" }));
   expect(await screen.findByRole("button", { name: "Remove bookmark" })).toBeInTheDocument();
 
-  // Typing a relative path fails validation; it must NOT offer to remove the unrelated bookmark.
   const input = screen.getByRole("textbox", { name: "Current directory" });
   await user.clear(input);
   await user.type(input, "relative/path{Enter}");

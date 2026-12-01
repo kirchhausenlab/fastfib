@@ -1,14 +1,3 @@
-"""Which folders FastFIB may delete: only those it wrote, each replaced only by the operation that wrote it.
-
-An operation that writes a folder it may later replace (a run folder of the command line, a Save ROI
-output, a denoised volume, the server's record folder of an output) puts a small marker file in it. Before replacing a folder, the same
-operation asks :func:`replace_problem`: a folder that is absent, empty, or carries that operation's
-marker can go; anything else stays, and the caller reports why.
-
-Alignment, Pretrain and Neuroglancer conversion know their folders by the record each already writes
-(``.fastfib-alignment``, ``pretrain_config.yaml``, the dataset manifest) and apply the same rule with it.
-"""
-
 from __future__ import annotations
 
 import json
@@ -19,18 +8,16 @@ from typing import Iterable
 
 MARKER_NAME = ".fastfib-output"
 
-# kind -> how the operation is named in messages
 KINDS = {
     "run": "a FastFIB command",
     "roi": "Save ROI",
     "denoise": "Denoise",
-    # The server's record of an output, in the save folder's fastfib/ (fastfib_server.records).
     "record": "FastFIB as the record of an output",
 }
 
 
 class OutputNotReplaceable(ValueError):
-    """The folder is not this operation's to delete."""
+    pass
 
 
 def _require_kind(kind: str) -> None:
@@ -39,7 +26,6 @@ def _require_kind(kind: str) -> None:
 
 
 def mark_output(folder: str | os.PathLike, kind: str) -> None:
-    """Record that ``kind`` wrote ``folder`` (an existing folder)."""
     _require_kind(kind)
     folder = Path(folder)
     part = folder / f"{MARKER_NAME}.part"
@@ -48,7 +34,6 @@ def mark_output(folder: str | os.PathLike, kind: str) -> None:
 
 
 def marked_kind(folder: str | os.PathLike) -> str | None:
-    """The kind recorded in ``folder``'s marker; None without a readable marker."""
     try:
         record = json.loads((Path(folder) / MARKER_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -63,7 +48,6 @@ def _is_empty_dir(folder: Path) -> bool:
 
 
 def replace_problem(path: str | os.PathLike, kind: str) -> str | None:
-    """Why a new ``kind`` output cannot take the place of ``path``; None when it can."""
     _require_kind(kind)
     path = Path(path)
     if path.is_symlink():
@@ -89,7 +73,6 @@ def replace_problem(path: str | os.PathLike, kind: str) -> str | None:
 
 
 def inputs_inside_problem(folder: str | os.PathLike, inputs: Iterable[str | os.PathLike]) -> str | None:
-    """Why ``folder`` cannot be deleted for a new run: it is, or contains, one of the run's inputs."""
     resolved = Path(folder).resolve()
     for item in inputs:
         if item is None or str(item).strip() == "":
@@ -101,7 +84,6 @@ def inputs_inside_problem(folder: str | os.PathLike, inputs: Iterable[str | os.P
 
 
 def remove_for_replacement(path: str | os.PathLike, kind: str) -> None:
-    """Delete ``path`` so a new ``kind`` output can be written there; refuse what is not ``kind``'s."""
     problem = replace_problem(path, kind)
     if problem:
         raise OutputNotReplaceable(problem)
@@ -111,8 +93,6 @@ def remove_for_replacement(path: str | os.PathLike, kind: str) -> None:
 
 
 def claim_output(folder: str | os.PathLike, kind: str) -> Path:
-    """Make ``folder`` a ``kind`` output: create it when absent and mark it. A folder that already holds
-    something else is refused, so that nothing FastFIB did not write is ever marked as its own."""
     problem = replace_problem(folder, kind)
     if problem:
         raise OutputNotReplaceable(problem)

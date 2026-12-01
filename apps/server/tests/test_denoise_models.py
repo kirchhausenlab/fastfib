@@ -14,7 +14,6 @@ _NETWORK = (
 
 
 def _write_small_checkpoint(path: Path, *, deblur: bool, record: str | None = "auto", ndim: int = 2) -> None:
-    """A tiny checkpoint; ``record``: "auto" (a matching record), None (no record) or a Python literal."""
     script = f"""
 import sys
 import torch

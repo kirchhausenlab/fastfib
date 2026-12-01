@@ -1,34 +1,21 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import torch
 import torch.nn as nn
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 from fastfib.models.blur import BlurKernel
-from fastfib.models.unet import BaseUNetPath, DirectDeblurDecoder
+from fastfib.models.unet import BaseUNetPath, DirectDeblurDecoder, decoder_feature_channels
+from fastfib.models.utils import is_cuda_device
 
 
 def get_input_memory_format(model_ndim: int, *, channels_last_3d: bool = False):
-    # 2D training can hit DDP bucket/grad stride mismatches unless layout is explicit.
     ndim = int(model_ndim)
     if ndim == 2:
         return torch.channels_last
     if ndim == 3 and bool(channels_last_3d):
         return torch.channels_last_3d
     return None
-
-
-def _model_args(network: dict):
-    return SimpleNamespace(**network)
-
-
-def _base_decoder_feature_channels(network: dict) -> list[int]:
-    hidden = int(network["chs_hidden"])
-    depth = int(network["depth"])
-    channels = [hidden * (2**d) for d in range(depth + 1)]
-    return list(reversed(channels[:-1]))
 
 
 def _init_common_weights(module: nn.Module) -> None:
@@ -42,13 +29,11 @@ def _init_common_weights(module: nn.Module) -> None:
 
 
 class BaseDenoiser(nn.Module):
-    """The base denoiser of ``network`` (a record's network, see ``models/record.py``)."""
-
     def __init__(self, model_ndim: int, network: dict):
         super().__init__()
         self.model_ndim = int(model_ndim)
         self.condition_on_input_stats = bool(network["condition_on_input_stats"])
-        self.network = BaseUNetPath(_model_args(network), dim=self.model_ndim)
+        self.network = BaseUNetPath(network, dim=self.model_ndim)
         self.apply(_init_common_weights)
         self.network.zero_init_conditioning()
 
@@ -65,8 +50,6 @@ class BaseDenoiser(nn.Module):
 
 
 class DeblurModel(nn.Module):
-    """The deblur decoder on top of the base network ``network``, for blur up to ``sigma_max``."""
-
     def __init__(self, model_ndim: int, network: dict, sigma_max, *, fourier_blur_pad_sigma: int = 5):
         super().__init__()
         self.model_ndim = int(model_ndim)
@@ -80,7 +63,7 @@ class DeblurModel(nn.Module):
         self.condition_on_input_stats = bool(network["condition_on_input_stats"])
         self.decoder = DirectDeblurDecoder(
             ndim=self.model_ndim,
-            guide_channels=_base_decoder_feature_channels(network),
+            guide_channels=decoder_feature_channels(int(network["chs_hidden"]), int(network["depth"])),
             output_channels=int(network["chs_out"]),
             kernel_size=int(network["kernel_size"]),
             sigma_max=sigma_max,
@@ -120,12 +103,7 @@ def _prepare_model(
             "find_unused_parameters": False,
             "broadcast_buffers": False,
         }
-        is_cuda = (
-            isinstance(device, int)
-            or (isinstance(device, torch.device) and device.type == "cuda")
-            or (isinstance(device, str) and device.startswith("cuda"))
-        )
-        if is_cuda:
+        if is_cuda_device(device):
             ddp_kwargs["device_ids"] = [device]
             ddp_kwargs["output_device"] = device
         model = DDP(model, **ddp_kwargs)

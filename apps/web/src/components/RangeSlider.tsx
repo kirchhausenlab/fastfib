@@ -52,8 +52,6 @@ export default function RangeSlider({
   }, [max, minRange, value.end, value.start]);
 
   const markerPath = useMemo(() => {
-    // Keep every transition at its original coordinate. A single SVG path gives
-    // all lines one stroke/color without moving or coalescing nearby values.
     return markers
       .filter((marker) => Number.isFinite(marker) && marker > 0 && marker < safe.max)
       .map((marker) => `M ${marker} 0 V 20`)

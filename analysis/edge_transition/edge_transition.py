@@ -31,12 +31,6 @@ ROI = tuple[int, int, int, int]
 
 @dataclass(frozen=True)
 class EdgeTransitionParameters:
-    """Parameters exposed by the Fiji Edge Transition Analysis dialog.
-
-    Pixel distances are in pixels. ``pixel_size_nm`` only converts reported
-    values to nanometers and does not change the analysis.
-    """
-
     lower_bound: float = 0.37
     upper_bound: float = 0.63
     pixel_size_nm: float = 1.0
@@ -119,8 +113,6 @@ class EllipseFit:
 
 @dataclass(frozen=True)
 class EdgeTransitionResult:
-    """All numeric results returned by the upstream core analyzer."""
-
     x_selected: IntArray
     y_selected: IntArray
     cos_x_selected: Float64Array
@@ -156,7 +148,6 @@ class EdgeTransitionResult:
         return self.y_selected + self.roi_y
 
     def distance_axis_px(self) -> IntArray:
-        """Profile coordinates, including the upstream indexing convention."""
 
         if self.intensity_profiles.ndim != 2:
             return np.empty(0, dtype=np.int64)
@@ -167,13 +158,6 @@ class EdgeTransitionResult:
 
 @dataclass(frozen=True)
 class FixedGeometryTransitionResult:
-    """Measurements made at reference edge coordinates and directions.
-
-    Arrays retain one row per reference edge. Invalid transition distances are
-    NaN, while error flags and the sampled profile preserve why and where a
-    secondary measurement failed.
-    """
-
     x_reference: IntArray
     y_reference: IntArray
     cos_x_reference: Float64Array
@@ -220,7 +204,6 @@ class _TransitionEstimate:
 
 
 def normalize_roi(roi: Sequence[int] | None, image_shape: Sequence[int]) -> ROI:
-    """Validate an ImageJ-style ``(x, y, width, height)`` rectangular ROI."""
 
     if len(image_shape) != 2:
         raise ValueError(f"Expected a 2D image shape, got {tuple(image_shape)!r}")
@@ -243,7 +226,6 @@ def normalize_roi(roi: Sequence[int] | None, image_shape: Sequence[int]) -> ROI:
 
 
 def crop_to_roi(image: ArrayLike, roi: Sequence[int] | None = None) -> tuple[Float32Array, ROI]:
-    """Convert to ImageJ float precision and crop to the ROI bounding box."""
 
     array = np.asarray(image)
     if array.ndim != 2:
@@ -262,7 +244,6 @@ def compute_thresholds(
     threshold_max_fraction: float,
     bins: int = 256,
 ) -> ThresholdResult:
-    """Reproduce ``ThresholdAnalyzer.computeThresholds`` histogram quantiles."""
 
     values = np.asarray(pixels, dtype=np.float32).ravel(order="C")
     if values.size == 0:
@@ -285,9 +266,6 @@ def compute_thresholds(
             None,
         )
 
-    # Java evaluates these expressions in float precision before widening the
-    # bin width to double. Keeping each NumPy operation float32 avoids moving a
-    # pixel across a histogram boundary in rare exact-boundary cases.
     span_32 = np.float32(max_intensity_32 - min_intensity_32)
     bin_width = float(np.float32(span_32 / np.float32(bins)))
     scaled = np.float32(np.float32(np.float32(values - min_intensity_32) / span_32) * np.float32(bins))
@@ -326,7 +304,6 @@ def compute_thresholds(
 
 
 def compute_gradient_components(image: ArrayLike) -> tuple[Float32Array, Float32Array]:
-    """Central finite differences with the same float arithmetic as ImageJ."""
 
     float_image = np.asarray(image, dtype=np.float32)
     if float_image.ndim != 2:
@@ -344,7 +321,6 @@ def compute_gradient_components(image: ArrayLike) -> tuple[Float32Array, Float32
 
 
 def compute_gradient_magnitude(gradient_x: ArrayLike, gradient_y: ArrayLike) -> Float32Array:
-    """Compute float32 gradient magnitude exactly as the Fiji analyzer does."""
 
     gx = np.asarray(gradient_x, dtype=np.float32)
     gy = np.asarray(gradient_y, dtype=np.float32)
@@ -355,9 +331,7 @@ def compute_gradient_magnitude(gradient_x: ArrayLike, gradient_y: ArrayLike) -> 
 
 
 def compute_gradient_threshold(gradient_magnitude: ArrayLike, gradient_threshold: float) -> float:
-    """Return the upstream 256-bin upper-CDF gradient cutoff."""
 
-    # The Fiji dialog stores this field as a Java float.
     fraction = float(np.float32(gradient_threshold))
     threshold = compute_thresholds(
         gradient_magnitude,
@@ -399,16 +373,11 @@ def _select_edge_centers(
     gradient_y: Float32Array,
     exclusion_radius: float,
 ) -> tuple[IntArray, IntArray, Float32Array]:
-    """Greedy neighbor exclusion in the upstream gradient-sorted order."""
 
     selected_x: list[int] = []
     selected_y: list[int] = []
     selected_gradients: list[tuple[np.float32, np.float32]] = []
 
-    # The Java code marks all later candidates around each accepted point.
-    # Rejecting a candidate when it is close to any accepted point is exactly
-    # equivalent. A spatial hash removes the original quadratic cost without
-    # changing the accepted ordering.
     radius = float(exclusion_radius)
     buckets: dict[tuple[int, int], list[int]] = {}
 
@@ -516,7 +485,6 @@ def _estimate_edge_transition_along_direction(
     cosine_y: float,
     parameters: EdgeTransitionParameters,
 ) -> _TransitionEstimate:
-    """Measure one transition along an already established sampling direction."""
 
     height, width = image.shape
     subset_size = int(parameters.subset_size)
@@ -537,7 +505,6 @@ def _estimate_edge_transition_along_direction(
             subset_x_start : subset_x_start + copy_width,
         ]
 
-    # These three fields are Java floats in the plugin dialog.
     min_fraction = float(np.float32(parameters.min_threshold_criterion))
     max_fraction = float(np.float32(parameters.max_threshold_criterion))
     local_thresholds = compute_thresholds(
@@ -603,9 +570,6 @@ def _estimate_edge_transition_along_direction(
 
     error_flag = 0
     if not (math.isfinite(local_thresholds.min_threshold) and math.isfinite(local_thresholds.max_threshold)):
-        # A uniform subset has no intensity range and so no thresholds. Comparisons with NaN are
-        # false, which would pass both criteria and measure a zero-width "transition": both criteria
-        # fail instead, as in the 3D tool.
         error_flag = 3
     else:
         if min_value_mean > local_thresholds.min_threshold:
@@ -692,7 +656,6 @@ def _empty_result(
 
 
 def _java_stream_mean(values: Sequence[float]) -> float:
-    """Sequential compensated sum used by Java DoubleStream.average()."""
 
     compensated_sum = 0.0
     compensation = 0.0
@@ -713,11 +676,6 @@ def _java_stream_mean(values: Sequence[float]) -> float:
 
 
 def _require_finite_pixels(float_image: Float32Array) -> None:
-    """Refuse NaN and infinite pixels in the analysed region.
-
-    One such pixel makes the gradient threshold NaN, and every comparison with it false: the analysis
-    would report "no edges" for an image full of them.
-    """
     finite = np.isfinite(float_image)
     if not finite.all():
         count = int(float_image.size - np.count_nonzero(finite))
@@ -732,21 +690,6 @@ def analyze_edge_transitions(
     parameters: EdgeTransitionParameters | None = None,
     roi: Sequence[int] | None = None,
 ) -> EdgeTransitionResult:
-    """Run the fibsem-fiji v1.6.1 edge-transition algorithm on one image.
-
-    Parameters
-    ----------
-    image:
-        Two-dimensional grayscale array. It is converted to float32 exactly as
-        ImageJ's ``convertToFloatProcessor`` does for standard TIFF types.
-    parameters:
-        Algorithm parameters. Defaults mirror the current Fiji dialog (with a
-        1 nm pixel size for ordinary TIFF input).
-    roi:
-        Optional rectangular ``(x, y, width, height)`` ROI. Analysis coordinates
-        are ROI-local, matching the Fiji ResultsTable; ``result.x_image`` and
-        ``result.y_image`` add the ROI offset.
-    """
 
     settings = parameters or EdgeTransitionParameters()
     settings.validate()
@@ -795,8 +738,6 @@ def analyze_edge_transitions(
             source_shape=source_shape,
         )
 
-    # Arrays.sort(Object[], comparator) is stable. Negation plus NumPy's stable
-    # sort preserves the original row-major order for equal gradient values.
     order = np.argsort(-candidate_gradients, kind="stable")
     x_sorted = x_candidates[order]
     y_sorted = y_candidates[order]
@@ -931,7 +872,6 @@ def analyze_edge_transitions_at_fixed_geometry(
     parameters: EdgeTransitionParameters | None = None,
     roi: Sequence[int] | None = None,
 ) -> FixedGeometryTransitionResult:
-    """Measure transitions without detecting or redirecting reference edges."""
 
     settings = parameters or EdgeTransitionParameters()
     settings.validate()
@@ -1007,7 +947,6 @@ def analyze_edge_transitions_at_fixed_geometry(
 def fixed_geometry_valid_result(
     fixed_result: FixedGeometryTransitionResult,
 ) -> EdgeTransitionResult:
-    """Return the valid fixed-geometry rows in the standard result structure."""
 
     reference_count = fixed_result.reference_count
     valid_mask = fixed_result.valid_mask
@@ -1102,13 +1041,6 @@ def _ellipse_initial_guess(theta: Float64Array, transitions: Float64Array, mean_
 
 
 def fit_centered_ellipse(result: EdgeTransitionResult) -> EllipseFit | None:
-    """Fit the directional ellipse used by the Fiji plugin's direction plot.
-
-    SciPy's Levenberg-Marquardt implementation is used with the same model,
-    analytic Jacobian, initial guess, and 2,000-evaluation limit as the Java
-    Apache Commons Math fit. Core transition measurements do not depend on this
-    optional fit.
-    """
 
     transitions = np.asarray(result.transition_distances_px, dtype=np.float64)
     cosine_x = np.asarray(result.cos_x_selected, dtype=np.float64)
@@ -1126,7 +1058,7 @@ def fit_centered_ellipse(result: EdgeTransitionResult) -> EllipseFit | None:
 
     try:
         from scipy.optimize import least_squares
-    except ImportError as error:  # pragma: no cover - exercised in minimal installs
+    except ImportError as error:
         raise ImportError(
             "Ellipse fitting requires scipy. Install requirements.txt from the edge_transition folder."
         ) from error
@@ -1179,8 +1111,6 @@ def fit_centered_ellipse(result: EdgeTransitionResult) -> EllipseFit | None:
         except (FloatingPointError, ValueError):
             return None
 
-    # A fit that stopped at its evaluation limit has not converged: its parameters are where the
-    # search happened to be, not an ellipse. The Java fit throws in that case; here there is no fit.
     if not optimum.success:
         return None
     fitted = optimum.x

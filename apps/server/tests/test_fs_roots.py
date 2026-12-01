@@ -39,7 +39,7 @@ class RequirePathTests(unittest.TestCase):
 
     def refused(self, text: str, kind: str = "dir", roots: list[Path] | None = None) -> PathRejected:
         with self.assertRaises(PathRejected) as cm:
-            require_path(text, [self.root] if roots is None else roots, kind, "Input")  # type: ignore[arg-type]
+            require_path(text, [self.root] if roots is None else roots, kind, "Input")
         return cm.exception
 
     def test_accepts_paths_of_the_asked_kind_inside_the_roots(self) -> None:

@@ -1,16 +1,3 @@
-"""Checkpoints as they are published: the weights and the record, nothing of the training run.
-
-A checkpoint saved during training also holds the optimizer and scaler state, which only a resumed
-training of that same run reads. Denoise and fine-tuning start from the weights alone, so the bundled
-models are published without that state (a base model file is half the size).
-
-    python -m fastfib.models.publish SOURCE_DIR OUT_DIR
-
-copies every ``last.pt`` under SOURCE_DIR to the same relative path under OUT_DIR, stripped, checks
-that each copy holds exactly the source's weights and record, and writes ``SHA256SUMS`` (the format
-of ``packaging/linux/models.sha256``) in OUT_DIR.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -24,13 +11,11 @@ import torch
 from fastfib.models.record import RECORD_KEY, record_of
 from fastfib.models.utils import DEBLUR_CHECKPOINT_TYPE
 
-# What a published checkpoint holds, by kind of file.
 _BASE_KEYS = ("model", "step", RECORD_KEY)
 _DEBLUR_KEYS = ("checkpoint_type", "base_model", "deblur_model", "step", RECORD_KEY)
 
 
 def strip_for_publication(checkpoint: dict[str, Any], path: str | Path = "checkpoint") -> dict[str, Any]:
-    """The weights, step and record of a training checkpoint (a new dict; the tensors are shared)."""
     record_of(checkpoint, path)
     deblur = checkpoint.get("checkpoint_type") == DEBLUR_CHECKPOINT_TYPE
     keys = _DEBLUR_KEYS if deblur else _BASE_KEYS
@@ -53,7 +38,6 @@ def _sha256(path: Path) -> str:
 
 
 def publish_models(source_dir: Path, out_dir: Path) -> list[tuple[str, str]]:
-    """Write the stripped copy of every ``last.pt`` under ``source_dir``; (checksum, relative path) of each."""
     sources = sorted(source_dir.rglob("last.pt"))
     if not sources:
         raise FileNotFoundError(f"No last.pt under {source_dir}.")
@@ -68,7 +52,6 @@ def publish_models(source_dir: Path, out_dir: Path) -> list[tuple[str, str]]:
         target.parent.mkdir(parents=True, exist_ok=True)
         torch.save(stripped, target)
 
-        # The copy is what will be used: read it back and compare it with the source.
         written = torch.load(target, map_location="cpu", weights_only=True)
         if written[RECORD_KEY] != original[RECORD_KEY] or written["step"] != original["step"]:
             raise RuntimeError(f"{target} does not carry the record and step of {source}.")

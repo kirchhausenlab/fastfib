@@ -1,5 +1,3 @@
-"""Every job start refuses paths outside the filesystem roots, and outputs that are or hold an input."""
-
 from __future__ import annotations
 
 import tempfile
@@ -43,7 +41,6 @@ class JobPathTests(unittest.TestCase):
         self.outside_tmp.cleanup()
 
     def call(self, start, *args, **kwargs):
-        """Run a start endpoint with the roots set to the test folder and nothing really launched."""
 
         def inspect(path: Path) -> dict:
             deblur = "deblur" in Path(path).name
@@ -72,7 +69,6 @@ class JobPathTests(unittest.TestCase):
             except HTTPException as exc:
                 return exc
 
-    # Each start, given its folders: save folder, the two inputs.
     def roi(self, save: Path, a: Path, _b: Path, save_to: str = "out", **changes):
         payload = {
             "save_dir": str(save),
@@ -149,14 +145,12 @@ class JobPathTests(unittest.TestCase):
     def test_every_start_refuses_folders_outside_the_roots(self) -> None:
         inside = (self.root / "save", self.root / "a", self.root / "b")
         for name, start in self.starts().items():
-            # Preprocess and Neuroglancer take one input here.
             for position in range(2 if name in ("roi-save", "neuroglancer") else 3):
                 folders = list(inside)
                 folders[position] = self.outside / ("a" if position != 2 else "b")
                 with self.subTest(job=name, folder=position):
                     response = start(*folders)
                     if name == "neuroglancer" and position == 1:
-                        # Neuroglancer reports its source checks as validation reasons.
                         self.assertEqual(response.status_code, 400)
                         self.assertIn("outside configured filesystem roots", response.detail)
                         continue
@@ -165,8 +159,6 @@ class JobPathTests(unittest.TestCase):
         self.assertEqual(self.launched, [])
 
     def test_outputs_must_not_be_or_hold_an_input(self) -> None:
-        # An output named like the input in the input's own parent is the input itself; an output in
-        # a save folder inside the input lies inside it.
         for name, start in self.starts().items():
             for save, output in ((self.root, "a"), (self.root / "a", "out")):
                 with self.subTest(job=name, save=save, output=output):

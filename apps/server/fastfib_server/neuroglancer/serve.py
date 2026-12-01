@@ -17,9 +17,6 @@ CORS_ORIGIN_ENV = "FASTFIB_NEUROGLANCER_CORS_ORIGIN"
 
 
 def cors_headers() -> dict[str, str]:
-    """Headers that let a page of another origin read dataset files. None by default: FastFIB's own
-    viewer is served from the same origin as the data. Set ``FASTFIB_NEUROGLANCER_CORS_ORIGIN`` to the
-    origin of an external Neuroglancer (or ``*`` for any page) to allow it."""
     origin = (os.environ.get(CORS_ORIGIN_ENV) or "").strip()
     if not origin:
         return {}
@@ -49,7 +46,6 @@ def file_headers(path: Path, size: int) -> dict[str, str]:
 
 
 def resolve_served_file(library_root: Path, dataset_id: str, path: str) -> Path:
-    """A file of a dataset's ``.zarr`` folder (``path`` is relative to it, as in the manifest)."""
     try:
         dataset_dir = dataset_dir_for_slug(library_root, dataset_id)
     except ValueError as exc:
@@ -123,7 +119,6 @@ def serve_dataset_file(library_root: Path, dataset_id: str, path: str, request: 
     size = file_path.stat().st_size
     headers = file_headers(file_path, size)
     if file_path.relative_to(root).as_posix().startswith(f"{METADATA_DIR}/cover/"):
-        # Covers can be rebuilt in place; revalidate them instead of reusing a heuristically cached copy.
         headers["Cache-Control"] = "no-cache"
     media_type = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
     range_header = request.headers.get("range")

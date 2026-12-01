@@ -42,7 +42,6 @@ def dataset_dir_for_slug(library_root: Path, dataset_id: str) -> Path:
 
 
 def _read_dataset_manifest(library_root: Path, dataset_id: str) -> tuple[Path, dict[str, Any]]:
-    """The manifest file of a dataset and its content; the manifest must name the dataset asked for."""
     path = manifest_path(dataset_dir_for_slug(library_root, dataset_id))
     manifest = read_manifest(path)
     if manifest.get("slug") != dataset_id and manifest.get("dataset_id") != dataset_id:
@@ -84,7 +83,6 @@ def _description_search_text(manifest: dict[str, Any]) -> str:
 
 
 def voxel_hashtag(manifest: dict[str, Any]) -> str | None:
-    """Hashtag of a dataset's XYZ voxel size, e.g. ``#1x1x1nm`` or ``#5x5x7.5nm``."""
     voxel = manifest.get("voxel_size_nm_xyz")
     if not isinstance(voxel, dict):
         return None
@@ -97,7 +95,6 @@ def voxel_hashtag(manifest: dict[str, Any]) -> str | None:
 
 
 def dataset_hashtags(manifest: dict[str, Any]) -> list[str]:
-    """The voxel-size hashtag followed by the dataset's own hashtags, without case-insensitive repeats."""
     tags: list[str] = []
     seen: set[str] = set()
     for tag in [voxel_hashtag(manifest), *(str(tag) for tag in manifest.get("hashtags", []))]:
@@ -108,7 +105,6 @@ def dataset_hashtags(manifest: dict[str, Any]) -> list[str]:
 
 
 def library_hashtags(manifests: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Every hashtag in use with its dataset count; ``voxel`` marks the voxel-size ones."""
     counts: dict[str, dict[str, Any]] = {}
     for manifest in manifests:
         voxel = (voxel_hashtag(manifest) or "").casefold()
@@ -120,12 +116,6 @@ def library_hashtags(manifests: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def read_dataset_manifests(library_root: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """The library's ready datasets (manifests with their derived ``voxel_hashtag``) and its unreadable ones.
-
-    An unreadable dataset is a folder whose manifest cannot be read or has another schema version; it
-    is listed as ``{"datasetId": <folder>, "path": <manifest>, "error": <why>}``. Manifests of datasets
-    that are not ready are left out.
-    """
     if not library_root.exists() or not library_root.is_dir():
         return [], []
     items: list[dict[str, Any]] = []
@@ -156,7 +146,6 @@ def select_dataset_manifests(
     sort: SortKey = "name",
     order: SortOrder = "asc",
 ) -> list[dict[str, Any]]:
-    """Datasets matching the text and carrying every hashtag in ``hashtags`` (case-insensitive), sorted."""
     needle = (text_filter or "").strip().casefold()
     required = {tag.strip().casefold() for tag in hashtags or [] if tag.strip()}
     items: list[dict[str, Any]] = []

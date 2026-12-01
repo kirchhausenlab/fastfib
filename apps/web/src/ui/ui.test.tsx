@@ -234,7 +234,6 @@ describe("dialogs", () => {
     render(<Example />);
 
     const input = screen.getByRole("textbox", { name: "Notes" });
-    // Even after the 0ms focus timer runs, focus must remain on the autoFocused input.
     await new Promise((resolve) => window.setTimeout(resolve, 20));
     expect(input).toHaveFocus();
 

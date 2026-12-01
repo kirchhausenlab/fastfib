@@ -1,23 +1,23 @@
 import sys
 from pathlib import Path
-from loguru import logger
-from omegaconf import OmegaConf, SCMode
 from typing import Any
+
+from loguru import logger
+from omegaconf import OmegaConf
+
+from fastfib.utils.config import to_plain_dict
 
 
 def init_dashboard(cfg, *, section_name: str = "train"):
     if cfg.dashboard == "wandb":
         return init_wandb(cfg, section_name=section_name)
-    elif cfg.dashboard == "disabled":
+    if cfg.dashboard == "disabled":
         return MockDashboard()
-    else:
-        raise NotImplementedError(f"Dashboard {cfg.dashboard} not implemented.")
+    raise NotImplementedError(f"Dashboard {cfg.dashboard} not implemented.")
 
 
 class MockDashboard:
-    """The dashboard of a run with dashboard: "disabled"; it records nothing."""
-
-    def log(self, data: dict[str, Any], step: (int | None) = None) -> None:
+    def log(self, data: dict[str, Any], step: int | None = None) -> None:
         pass
 
     def finish(self) -> None:
@@ -43,9 +43,7 @@ def _wandb_section_label(section_name: str) -> str:
 def _wandb_run_name(cfg, section_name: str) -> str:
     exp_dir = str(OmegaConf.select(cfg, "exp_dir", default="")).strip()
     label = _wandb_section_label(section_name)
-    if exp_dir:
-        return f"{exp_dir}::{label}"
-    return label
+    return f"{exp_dir}::{label}" if exp_dir else label
 
 
 def init_wandb(cfg, *, section_name: str = "train"):
@@ -54,7 +52,7 @@ def init_wandb(cfg, *, section_name: str = "train"):
     except ImportError as exc:
         raise ImportError('dashboard: "wandb" needs the wandb package (the fastfib[wandb] extra).') from exc
 
-    config = OmegaConf.to_container(cfg, resolve=True, structured_config_mode=SCMode.DICT)
+    config = to_plain_dict(cfg)
 
     section = OmegaConf.select(cfg, section_name, default=None)
     if section is None:
@@ -66,8 +64,7 @@ def init_wandb(cfg, *, section_name: str = "train"):
     wandb_id_path = Path(str(train_dir)) / "wandb_run_id.txt"
 
     if wandb_id_path.is_file():
-        with open(wandb_id_path, "r") as f:
-            run_id = f.read().strip()
+        run_id = wandb_id_path.read_text().strip()
         resume_mode = "allow"
     else:
         run_id = None
@@ -83,8 +80,7 @@ def init_wandb(cfg, *, section_name: str = "train"):
     )
 
     if run_id is None:
-        with open(wandb_id_path, "w") as f:
-            f.write(run.id)
+        wandb_id_path.write_text(run.id)
 
     return run
 
@@ -92,17 +88,11 @@ def init_wandb(cfg, *, section_name: str = "train"):
 def logger_info(message, rank=None):
     if rank == 0 or rank is None:
         logger.info(message)
-    else:
-        pass
-
-
-def console_filter(record):
-    return record["extra"].get("to_console", True)
 
 
 def set_logger(save_dir):
     logger_path = Path(save_dir) / "runtime.log"
     logger_format = "<green>{time:YYYY/MM/DD HH:mm:ss!UTC}</green> | <level>{level}</level> | <level>{message}</level>"
     logger.remove()
-    logger.add(sys.stdout, format=logger_format, filter=console_filter)
+    logger.add(sys.stdout, format=logger_format)
     logger.add(logger_path, format=logger_format)

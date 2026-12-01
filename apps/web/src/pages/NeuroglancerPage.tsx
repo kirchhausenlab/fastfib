@@ -39,7 +39,6 @@ import { Tooltip } from "../ui/Tooltip";
 import { cx } from "../lib/cx";
 import styles from "./NeuroglancerPage.module.css";
 
-// The Markdown renderer is needed only for dataset descriptions: load it with the first one shown.
 const ReactMarkdown = lazy(() => import("react-markdown"));
 import { normalizePathname } from "../lib/paths";
 
@@ -49,10 +48,8 @@ type BoxRow = { id: string; name: string; offsetXyz: XyzDraft; sizeXyz: XyzDraft
 type InspectedLayer = NeuroglancerValidationResponse["layers"][number];
 type TabKey = "convert" | "library";
 type LibrarySortKey = "name" | "updated";
-/** "fit" fills the preview frame (cropping the image); "full" shows the whole image. */
 type CoverMode = "fit" | "full";
 type SortOrder = "asc" | "desc";
-/** The description and hashtags of a dataset, edited together. */
 type MetadataEditorState = {
   dataset: NeuroglancerManifest;
   description: string;
@@ -68,7 +65,6 @@ const AXES = ["x", "y", "z"] as const;
 const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
 const COLOR = /^#[0-9A-Fa-f]{6}$/;
 const DESCRIPTION_MAX_LENGTH = 10_000;
-// Wait for typing to pause before asking the server for the filtered library.
 const LIBRARY_FILTER_DELAY_MS = 250;
 
 function parseStrictNumber(raw: string): number {
@@ -127,7 +123,6 @@ function boxProblem(
 
 type AdvancedSettings = { chunk: string; shard: string; compressor: string; level: string; verify: string };
 
-/** The server's conversion defaults, as typed in the form. */
 function advancedDefaults(config: NeuroglancerConfig): AdvancedSettings {
   const { defaults } = config;
   return {
@@ -278,12 +273,10 @@ function formatShape(shape: { x: number; y: number; z: number } | [number, numbe
   return `${shape.x} x ${shape.y} x ${shape.z}`;
 }
 
-/** A layer's offset, which is a position, not a size. */
 function formatOffset(offset: VoxelOffset): string {
   return `X, Y, Z ${offset.x}, ${offset.y}, ${offset.z}`;
 }
 
-/** Month/day/year as "08/21/26". */
 function formatShortDate(value: string | null | undefined): string {
   if (!value) return "unknown";
   const date = new Date(value);
@@ -314,7 +307,6 @@ export default function NeuroglancerPage() {
   const [boxes, setBoxes] = useState<BoxRow[]>([]);
   const [validatedLayersById, setValidatedLayersById] = useState<Record<string, InspectedLayer>>({});
   const [pickerLayerId, setPickerLayerId] = useState<string | null>(null);
-  // Empty until the server's defaults load; converting waits for them.
   const [chunkInput, setChunkInput] = useState("");
   const [shardInput, setShardInput] = useState("");
   const [compressor, setCompressor] = useState("");
@@ -352,7 +344,6 @@ export default function NeuroglancerPage() {
   const [selectedLayersByDataset, setSelectedLayersByDataset] = useState<Record<string, Record<string, boolean>>>({});
   const [volumeHelperByDataset, setVolumeHelperByDataset] = useState<Record<string, boolean>>({});
   const [metadataEditor, setMetadataEditor] = useState<MetadataEditorState | null>(null);
-  // The dataset shown on the right; the first listed one when nothing (or a filtered-out one) is chosen.
   const [activeSlug, setActiveSlug] = useState<string | null>(null);
   const [coverMode, setCoverMode] = useState<CoverMode>("fit");
   const activeDataset = library.datasets.find((dataset) => dataset.slug === activeSlug) ?? library.datasets[0] ?? null;
@@ -390,7 +381,6 @@ export default function NeuroglancerPage() {
     return () => controller.abort();
   }, [configAttempt]);
 
-  // A newer request supersedes the one in flight, whose answer is then dropped.
   const refreshLibrary = useCallback(async () => {
     libraryAbortRef.current?.abort();
     const controller = new AbortController();
@@ -436,7 +426,6 @@ export default function NeuroglancerPage() {
   const parsedVoxel = useMemo(() => parseXyz(voxelDraft), [voxelDraft]);
   const parsedChunk = useMemo(() => parseShapeInput(chunkInput), [chunkInput]);
   const parsedShard = useMemo(() => parseShapeInput(shardInput), [shardInput]);
-  // Without compression the level has no meaning: it is neither shown, checked nor sent.
   const compressed = compressor !== "none";
   const parsedCompressorLevel = useMemo(() => parseIntegerInput(compressorLevel, 0, 9), [compressorLevel]);
   const parsedVerifySamples = useMemo(() => parseIntegerInput(verifySamples, 0, 1000), [verifySamples]);
@@ -510,7 +499,6 @@ export default function NeuroglancerPage() {
   );
 
   const hasMissingLayerPath = layers.some((layer) => layer.sourceDir.trim().length === 0);
-  // Metadata edits keep the validation; changing the sources drops it.
   const validationPassed = Boolean(validation.data?.valid);
 
   const invalidateValidation = () => {
@@ -1358,7 +1346,6 @@ const LAYER_GROUPS: Array<{ kind: NeuroglancerLayerKind; title: string }> = [
   { kind: "segmentation", title: "Segmentations" },
 ];
 
-/** Voxel size as "5x5x10nm". */
 function formatVoxelSize(voxel: VoxelSizeNm): string {
   return `${voxel.x}x${voxel.y}x${voxel.z}nm`;
 }
@@ -1383,7 +1370,6 @@ function DatasetDetail({
   onToggleLayer: (layerId: string, checked: boolean) => void;
   volumeHelper: boolean;
   onVolumeHelperChange: (checked: boolean) => void;
-  /** Edit the description and hashtags. */
   onEdit: () => void;
   onOpen: () => void;
 }) {
@@ -1391,14 +1377,12 @@ function DatasetDetail({
   const { hashtags, description } = dataset;
   const hasSelectedLayers = dataset.layers.some((layer) => selectedLayers[layer.id] !== false);
   const hasSegmentationLayer = dataset.layers.some((layer) => layer.kind === "segmentation");
-  // Image layers with a cover; segmentation covers are label IDs rendered as grey, not a picture.
   const previews = dataset.layers.flatMap((layer) => {
     const cover = dataset.cover_images.find((item) => item.layer_id === layer.id);
     return layer.kind === "image" && cover
       ? [{ id: layer.id, name: layer.name, url: neuroglancerDataUrl(dataset.slug, cover.relative_path, libraryRoot) }]
       : [];
   });
-  // Start on the second image layer when there are several: usually the denoised one.
   const [previewIndex, setPreviewIndex] = useState(previews.length > 1 ? 1 : 0);
   const [failedPreviews, setFailedPreviews] = useState<string[]>([]);
   const preview = previews[previewIndex] ?? null;
@@ -1593,7 +1577,6 @@ function TrashIcon() {
   );
 }
 
-/** Each layer as the server inspected it; a layer it did not get to (validation stopped earlier) is not valid. */
 function ValidationResult({
   data,
   layers,
@@ -1647,7 +1630,6 @@ function ValidationResult({
             ),
           };
         }),
-        // Once sources are valid, boxes are checked locally against the dataset extent so post-validation box edits stay accurate.
         ...boxes.map((box, index) => {
           const boxError = data.valid ? boxProblem(box, index, seenBoxNames, extent) : "invalid";
           const trimmedName = box.name.trim();
@@ -1684,7 +1666,6 @@ function ValidationResult({
   );
 }
 
-/** A segmentation layer's label color: typed as #RRGGBB or picked; empty for Neuroglancer's own colors. */
 function LayerColorField({
   layerName,
   value,
@@ -1727,7 +1708,6 @@ function HashtagFilter({
   onClear: () => void;
 }) {
   const isSelected = (tag: string) => selected.some((item) => item.toLowerCase() === tag.toLowerCase());
-  // A chosen hashtag stays listed after its last dataset loses it, so it can still be cleared.
   const missing = selected.filter((tag) => !hashtags.some((entry) => entry.tag.toLowerCase() === tag.toLowerCase()));
   const entries = [...hashtags, ...missing.map((tag) => ({ tag, count: 0, voxel: false }))];
   if (entries.length === 0) return null;

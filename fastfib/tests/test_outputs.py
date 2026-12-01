@@ -1,5 +1,3 @@
-"""FastFIB deletes only folders it wrote, and each operation only its own."""
-
 from __future__ import annotations
 
 from pathlib import Path

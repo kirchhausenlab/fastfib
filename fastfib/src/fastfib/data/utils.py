@@ -1,14 +1,12 @@
-import numpy as np
-import tifffile as tif
-
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import numpy as np
+import tifffile as tif
 
 from fastfib.outputs import claim_output
 from fastfib.slices import TIFF_SUFFIXES, list_slice_files
 
-# A volume is a folder of TIFF planes; the outputs are TIFF planes.
 OUTPUT_SUFFIX = ".tif"
 
 
@@ -23,28 +21,17 @@ def save_tif_file(path, data, compress=False):
         tif.imwrite(path, data)
 
 
-def fix_patch_shape(patch_shape, shape):
-    assert len(patch_shape) == len(shape)
-    new_patch_shape = patch_shape.copy()
-    for i in range(len(new_patch_shape)):
-        if new_patch_shape[i] == -1:
-            new_patch_shape[i] = shape[i]
-    return new_patch_shape
-
-
 def get_valid_coords(chunk, max_coord):
     a = np.asarray(chunk)
     before = a < 0
     after = a >= max_coord
     good = ~(before | after)
-
-    pad = [int(before.sum()), int(after.sum())]
-    return a[good], pad
+    return a[good], [int(before.sum()), int(after.sum())]
 
 
 def get_volume_pad(args, metadata):
     volume_shape = metadata["shape"]
-    patch_shape = fix_patch_shape(args.patch_shape, volume_shape)
+    patch_shape = list(args.patch_shape)
     overlap = args.patch_overlap
     extra_pad = args.patch_extra_pad
     step = [ps - o for ps, o in zip(patch_shape, overlap)]
@@ -64,46 +51,30 @@ def get_volume_pad(args, metadata):
     metadata["pad"] = pad
     metadata["extra_pad"] = extra_pad
     metadata["axes"] = axes
-
     return metadata
 
 
 def normalize_min_max(data, params):
-    data = (data - params["min"]) / (params["max"] - params["min"])
-    return data
+    return (data - params["min"]) / (params["max"] - params["min"])
 
 
-def get_data_files(metadata):
-    path = metadata["path"]
+def get_metadata(path):
+    path = Path(path)
     if not path.is_dir():
         raise NotADirectoryError(f"{path} is not a folder of TIFF planes.")
     file_list = list_slice_files(path)
     if not file_list:
         raise FileNotFoundError(f"{path} contains no {'/'.join(TIFF_SUFFIXES)} files.")
-    metadata["file_list"] = file_list
-    return metadata
-
-
-def get_data_properties(metadata):
-    path = Path(metadata["file_list"][0])
-    data = load_tif_file(path)
-    metadata["dtype"] = data.dtype
-    metadata["shape"] = (len(metadata["file_list"]), *data.shape)
-    return metadata
-
-
-def get_metadata(path):
-    metadata = {}
-    metadata["path"] = Path(path)
-    metadata = get_data_files(metadata)
-    metadata = get_data_properties(metadata)
-
-    return metadata
+    first_plane = load_tif_file(Path(file_list[0]))
+    return {
+        "path": path,
+        "file_list": file_list,
+        "dtype": first_plane.dtype,
+        "shape": (len(file_list), *first_plane.shape),
+    }
 
 
 def encode_output(data, global_stats, mask, bits=8):
-    """Denoised values → saved plane(s): stretched with the output window to 0…M−1 (254 or 65534),
-    rounded once and clipped; masked pixels (``mask`` False) take M (255 or 65535)."""
     if global_stats is None:
         raise ValueError("No output intensity window: the denoised values would be saved unscaled.")
     top, masked_value, dtype = (254, 255, np.uint8) if bits == 8 else (65534, 65535, np.uint16)
@@ -121,15 +92,7 @@ def save_plane(i, plane, save_dir, metadata, global_stats, mask, bits=8, compres
 
 
 def save_data(cfg, name, data, metadata, global_stats, mask=None, progress=None):
-    """Save the output volume as one TIFF per plane; ``progress(stage, done, total)`` is called after each
-    plane when given. ``cfg`` is the validated inference section.
-
-    Writing planes stops at the first failed plane, whose error is raised.
-    """
-
-    # output_dir, when set, receives the planes directly; otherwise they go to inference_dir/<name>.
     save_dir = Path(cfg.output_dir) if cfg.output_dir else Path(cfg.inference_dir) / name
-    # Marked as a denoised volume, so a later Denoise may replace it; a folder holding anything else is refused.
     claim_output(save_dir, "denoise")
     with ThreadPoolExecutor(max_workers=cfg.max_save_workers) as executor:
         futures = [

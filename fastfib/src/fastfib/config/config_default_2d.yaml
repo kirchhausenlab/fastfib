@@ -1,6 +1,3 @@
-# Pretraining a 2D model from scratch: the current FastFIB recipe (Muon, validation and saves every
-# 1,000 steps). The Pretrain page uses this file as its template; for the command line, set the
-# values marked ??? (run directory, training sets, the deblur sigma_max).
 project: "fib_denoising"
 model_ndim: 2
 
@@ -12,7 +9,6 @@ seed: -1
 data:
     dataset_dir: "${exp_dir}/dataset"
     train_load_dir_list: ???
-    # Optional; validation runs only when train.enable_validation is on.
     validation_load_dir_list: []
     test_load_dir_list: []
     patch_shape: [1, 256, 256]
@@ -22,8 +18,6 @@ data:
     num_shard_writers: 8
     samples_per_shard: 128
 
-# The network of the model being created; read only by `train` (every other stage takes the
-# network from the checkpoint it starts from).
 model:
     condition_on_input_stats: true
     chs_hidden: 32
@@ -89,8 +83,6 @@ train_deblur:
     enable_megacache: "${train.enable_megacache}"
     megacache_dir: "${train.megacache_dir}"
     fourier_blur_pad_sigma: 5
-    # The largest blur (pixels, per axis) the deblur model learns to undo. No default: suggested 6
-    # for 1 nm data and 2 for 5 nm, scaled between them for other pixel sizes.
     sigma_max: ???
     lambda_anchor: 0.0
     lambda_zero_consistency: 0.5

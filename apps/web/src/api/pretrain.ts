@@ -1,7 +1,6 @@
 import { request, requestJson } from "./http";
 import type { DenoiseDimension } from "./denoise";
 
-/** The settings of a Pretrain run (the packaged recipe of a 2D or 3D model, or the user's changes). */
 export type PretrainSettings = {
   base_steps: number;
   deblur_steps: number;
@@ -11,7 +10,6 @@ export type PretrainSettings = {
   deblur_batch_size: number;
   patch_shape: [number, number, number];
   patch_overlap: [number, number, number];
-  /** Save interval in steps; validation runs at the same interval. */
   save_interval: number;
   chs_hidden: number;
   depth: number;
@@ -35,9 +33,7 @@ export type StartPretrainPayload = {
   dimension: DenoiseDimension;
   base: boolean;
   deblur: boolean;
-  /** Deblur without Base: the base model file the deblur model is trained on. */
   baseCheckpoint?: string;
-  /** Pixels per axis (Z, Y, X in 3D; Y, X in 2D); required with deblur. */
   sigmaMax?: number[];
   settings: PretrainSettings;
   gpuIndices: number[];
@@ -55,7 +51,6 @@ export async function getPretrainDefaults(
   );
 }
 
-/** Queue a Pretrain job; a ConflictsError<PretrainConflict> asks to confirm replacing outputs. */
 export async function startPretrainJob(payload: StartPretrainPayload): Promise<void> {
   const sets = (items: PretrainSet[]) =>
     items.map((item) => ({ primary_dir: item.primaryDir, secondary_dir: item.secondaryDir }));
@@ -72,7 +67,6 @@ export async function startPretrainJob(payload: StartPretrainPayload): Promise<v
       deblur: payload.deblur,
       base_checkpoint: payload.baseCheckpoint ?? null,
       sigma_max: payload.sigmaMax ?? null,
-      // Every setting is sent, so the job runs exactly what the page shows.
       base_steps: settings.base_steps,
       deblur_steps: settings.deblur_steps,
       learning_rate: settings.learning_rate,
@@ -96,7 +90,6 @@ export async function startPretrainJob(payload: StartPretrainPayload): Promise<v
   });
 }
 
-/** Continue a stopped or failed Pretrain job from its stages' last saves. */
 export async function resumePretrainJob(jobId: string): Promise<void> {
   await request("/api/jobs/pretrain/resume?queue=true", "Resume Pretrain failed", { body: { job_id: jobId } });
 }

@@ -377,8 +377,6 @@ class MuonOptimizerTests(unittest.TestCase):
         single_shapes = [tuple(p.shape) for p in single_opt.param_groups[0]["params"]]
         self.assertEqual(dist_shapes, single_shapes)
 
-        # Saving from SingleDeviceMuonWithAuxAdam and loading into MuonWithAuxAdam (and vice versa)
-        # preserves exact momentum_buffer tensor shapes per parameter index.
         for p in model_b.parameters():
             p.grad = torch.ones_like(p)
         single_opt.step()

@@ -29,7 +29,6 @@ export function ValidationSummary({
   reasons?: string[];
   items: ValidationItem[];
   actions?: ReactNode;
-  /** Start collapsed (the items are checked; the page goes on to its settings). */
   defaultCollapsed?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
@@ -41,7 +40,6 @@ export function ValidationSummary({
       title={
         <span className={styles.validationHeading}>
           {title}
-          {/* Show Invalid in the header when collapsed or when every item passed but the whole did not. */}
           {!valid && (collapsed || items.every((item) => item.valid)) ? <Badge tone="danger">Invalid</Badge> : null}
         </span>
       }

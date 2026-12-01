@@ -1,5 +1,3 @@
-"""Equivalent numerical operations with reusable work kept out of hot loops."""
-
 from collections import Counter
 from contextlib import contextmanager
 from functools import lru_cache
@@ -10,24 +8,21 @@ import numpy as np
 from scipy.interpolate import RectBivariateSpline
 
 
-_THREADS = 1  # threads one task may use for independent pieces of CPU work
-_WARNINGS = Counter()  # per-task problems that do not stop the run, counted in status.json
+_THREADS = 1
+_WARNINGS = Counter()
 
 
 def warn(name):
-    """Count one problem of the current task that the run continues past (see ``take_warnings``)."""
     _WARNINGS[name] += 1
 
 
 def take_warnings():
-    """The problems counted by ``warn`` since the last call, by name; the count starts again at zero."""
     counts = dict(_WARNINGS)
     _WARNINGS.clear()
     return counts
 
 
 def worker_device():
-    """The CUDA device of this process: worker k of a pool uses device (k - 1) mod the device count."""
     import multiprocessing
 
     import torch
@@ -42,11 +37,6 @@ def set_threads(count):
 
 
 def parallel_map(function, items):
-    """[function(item) for item in items], on the task's threads when it has several.
-
-    Every item is computed by the same code on its own data, so the results do not depend on the
-    number of threads.
-    """
     items = list(items)
     if _THREADS == 1 or len(items) < 2:
         return [function(item) for item in items]
@@ -56,9 +46,9 @@ def parallel_map(function, items):
         return list(pool.map(function, items))
 
 
-_GPU_SLOTS = None  # one semaphore per device, shared by all workers of a run
+_GPU_SLOTS = None
 _GPU_DEPTH = 0
-SMALL_WORK = 2_000_000  # pixels
+SMALL_WORK = 2_000_000
 
 
 def set_gpu_slots(slots):
@@ -68,12 +58,6 @@ def set_gpu_slots(slots):
 
 @contextmanager
 def gpu_slot(device, pixels=None):
-    """Hold one of the device's slots while working on it, and return its memory afterwards.
-
-    Many workers share a device; their CPU work runs in parallel, but only as many of them as the
-    device's memory allows may hold tensors on it at the same time. Work on a small image
-    (``pixels`` below SMALL_WORK) needs little memory and takes no slot.
-    """
     global _GPU_DEPTH
     if (
         _GPU_SLOTS is None
@@ -93,13 +77,10 @@ def gpu_slot(device, pixels=None):
 
 
 def column_blocks(width):
-    """Block parity (0 or 1) of each of ``width`` columns cut into eight equal blocks: the fitting
-    columns are the even blocks, the held-out columns the odd ones."""
     return (np.arange(width) * 8 // width) % 2
 
 
 def longest_run(valid):
-    """(start, stop) of the longest run of True in the 1D bool array ``valid``, or None when it has none."""
     bounds = np.flatnonzero(np.diff(np.r_[False, valid, False]))
     if not len(bounds):
         return None
@@ -117,11 +98,10 @@ def erode_mask(mask, size=7):
     ).astype(bool)
 
 
-_MASKS = {}  # id(image) -> (image, mask): the last few images, so one task computes each mask once
+_MASKS = {}
 
 
 def valid_mask(image):
-    """Pixels at least 3 px away from padding (255; 65535 for uint16). The result is read-only and may be shared."""
     known = _MASKS.get(id(image))
     if known is not None and known[0] is image:
         return known[1]
@@ -135,8 +115,6 @@ def valid_mask(image):
 
 
 class CachedSpline(RectBivariateSpline):
-    """FITPACK otherwise rebuilds the entire derivative surface on every query."""
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._derivatives = {}
@@ -167,8 +145,6 @@ def _correlate(left, right, shape, product):
 
 @lru_cache(maxsize=2)
 def _workspace(shape, thread):
-    # The process runner uses one thread, but direct callers may use several.
-    # Including its identity prevents concurrent calls sharing mutable buffers.
     return np.empty(shape, np.float64), np.empty(shape, np.float64)
 
 
@@ -179,7 +155,6 @@ def _mask_transform(first_row, height, shape):
 
 
 def _integer_mask_sum(reference, mask):
-    """Rectangle sums are exact when the integer total fits in float32."""
     count = int(mask.sum())
     if count * 255 > 2**24 or not np.array_equal(reference, reference.astype(np.uint8)):
         return None
@@ -199,17 +174,8 @@ def _integer_mask_sum(reference, mask):
 
 
 def masked_strip_ncc(reference, template, mask):
-    """Same binary-mask NCC arithmetic, without repeated Fourier transforms.
-
-    The general OpenCV path transforms the reference repeatedly and correlates
-    both M and M*M even though a binary mask has M*M == M. Reuse those exact
-    results. Keep OpenCV's float64 Fourier operations and float32 normalization,
-    including its scalar-to-float32 denominator multiplication.
-    """
     h, w = template.shape
     rows, cols = np.subtract(reference.shape, template.shape) + 1
-    # The fixed 16-row strips fit one OpenCV correlation tile. Other geometries
-    # retain the general implementation rather than changing its tile arithmetic.
     if (
         rows > max(round(h * 4.5), 256 - h + 1)
         or cols > max(round(w * 4.5), 256 - w + 1)
@@ -251,7 +217,6 @@ def _cuda_mask(first_row, height, shape, device):
 
 
 def masked_strip_ncc_cuda_batch(items):
-    """Batched double-precision screening; applied fields are recomputed on CPU."""
     device = worker_device()
     groups = {}
     for index, (reference, template, mask) in enumerate(items):
@@ -284,7 +249,6 @@ def _strip_groups(items, groups, output, device):
         def correlate(left, right):
             return torch.fft.irfft2(left * right.conj(), s=shape)[..., :rows, :cols].float().cpu().numpy()
 
-        # Bound device workspace independently of stack size and image width.
         batch_size = max(1, min(8, 8_000_000 // (shape[0] * shape[1])))
         for start in range(0, len(indices), batch_size):
             batch = indices[start : start + batch_size]
@@ -301,9 +265,6 @@ def _strip_groups(items, groups, output, device):
                     for i in batch
                 ]
             )
-            # Upload each float32 reference once. Convert and square on-device;
-            # sending float64 references and a second squared copy dominated
-            # measured multi-worker CUDA time.
             reference_gpu = torch.as_tensor(references, device=device)
             rf = torch.fft.rfft2(reference_gpu.to(torch.float64), s=shape)
             numerator = correlate(rf, transform(centered))

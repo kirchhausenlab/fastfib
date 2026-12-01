@@ -1,16 +1,4 @@
 #!/usr/bin/env bash
-# Install or update FastFIB for the current user on Linux. No sudo needed.
-#
-#   wget -nv -O- https://github.com/kirchhausenlab/fastfib/releases/latest/download/install.sh | bash
-#
-# Environment overrides (all optional):
-#   FASTFIB_HOME     install folder, without asking (default: the existing install, else asked
-#                    on a first install with ~/.local/share/fastfib suggested)
-#   FASTFIB_VERSION  release tag to install (default: the latest release)
-#   FASTFIB_RELEASES_URL  where releases are downloaded from (for testing)
-#   FASTFIB_MODELS_URL    where trained models are downloaded from (for testing)
-#
-# The whole script is inside main() so a partly downloaded copy never runs.
 
 main() {
 set -euo pipefail
@@ -23,17 +11,11 @@ PYTHON_VERSION="3.12"
 MIN_GLIBC="2.28"
 MIN_CUDA_MAJOR=12
 NEEDED_GB=12
-# An update builds the new version beside the installed one. Unchanged packages are reused from the
-# cache through hard links and cost nothing; a new PyTorch needs about 6 GB and, on a disk too full
-# for it, fails with the installed version kept. Below this, no update is attempted at all.
 UPDATE_NEEDED_GB=2
 
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 DEFAULT_HOME="$DATA_HOME/fastfib"
-# Marks a folder as a FastFIB install, written before anything else goes in. Only such a folder is
-# updated, and uninstalling deletes it whole, so a first install goes only into a new or empty folder.
 INSTALL_MARKER=".fastfib-install"
-# What the installer writes can be changed by this user only: FastFIB runs from it as this user.
 umask 022
 
 unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
@@ -44,14 +26,14 @@ fail() {
     printf '\n*** FastFIB could not be installed ***\n%s\n\n' "$*" >&2
     exit 1
 }
-can_ask() { { : < /dev/tty; } 2> /dev/null; }  # is there a terminal to ask in?
-ask() {  # ask PROMPT -> answer on stdout, failing at the end of input; works when the script itself is piped into bash
+can_ask() { { : < /dev/tty; } 2> /dev/null; }
+ask() {
     local answer=""
     read -r -p "$1" answer < /dev/tty || return 1
     printf '%s' "$answer"
 }
 
-download() {  # download URL FILE
+download() {
     if command -v curl > /dev/null; then
         curl -fL --retry 3 --progress-bar -o "$2" "$1"
     elif command -v wget > /dev/null; then
@@ -61,7 +43,7 @@ download() {  # download URL FILE
     fi
 }
 
-download_text() {  # download_text URL -> body on stdout
+download_text() {
     if command -v curl > /dev/null; then
         curl -fsSL --retry 3 "$1"
     else
@@ -69,7 +51,6 @@ download_text() {  # download_text URL -> body on stdout
     fi
 }
 
-# ---------------------------------------------------------------- checks
 step "Checking this computer"
 
 [ "$(uname -s)" = "Linux" ] || fail "FastFIB only runs on Linux."
@@ -94,18 +75,14 @@ Ask for the NVIDIA driver to be updated."
 fi
 say "GPU: $(printf '%s\n' "$gpu_names" | sort | uniq -c | awk '{n = $1; $1 = ""; printf "%s%d x%s", sep, n, $0; sep = ", "}')"
 
-# ---------------------------------------------------------------- install folder
-# An update goes to the existing install. A first install asks for the folder, suggesting
-# DEFAULT_HOME; the folder typed is the install folder itself. FASTFIB_HOME skips the question.
-free_gb() {  # free GB on the filesystem holding $1 (or its nearest existing parent)
+free_gb() {
     local dir="$1"
     while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
     df -Pk "$dir" | awk 'NR == 2 {print int($4 / 1048576)}'
 }
 is_install() { [ -d "$1" ] && [ -f "$1/$INSTALL_MARKER" ]; }
-expand_path() {  # a typed path with a leading ~ expanded and trailing slashes removed
+expand_path() {
     local path="$1"
-    # shellcheck disable=SC2088  # the typed text is matched, so its ~ must stay unexpanded
     case "$path" in
         "~") path="$HOME" ;;
         "~/"*) path="$HOME/${path#\~/}" ;;
@@ -113,12 +90,12 @@ expand_path() {  # a typed path with a leading ~ expanded and trailing slashes r
     while [ "${#path}" -gt 1 ] && [ "${path%/}" != "$path" ]; do path="${path%/}"; done
     printf '%s' "$path"
 }
-nearest_existing() {  # $1, or its nearest parent that exists
+nearest_existing() {
     local dir="$1"
     while [ ! -e "$dir" ] && [ ! -L "$dir" ]; do dir="$(dirname "$dir")"; done
     printf '%s' "$dir"
 }
-physical_path() {  # the full path $1 with the links in its existing part resolved; fails when that part is not an open-able folder
+physical_path() {
     local base rest
     base="$(nearest_existing "$1")"
     [ -d "$base" ] || return 1
@@ -133,7 +110,7 @@ physical_path() {  # the full path $1 with the links in its existing part resolv
         printf '%s/%s' "$base" "$rest"
     fi
 }
-home_problem() {  # why the folder $1 (a full path without links) cannot hold FastFIB; nothing when it can
+home_problem() {
     local dir="$1" parent
     case "$dir" in
         *[!A-Za-z0-9._/+@,-]*)
@@ -162,7 +139,7 @@ home_problem() {  # why the folder $1 (a full path without links) cannot hold Fa
         echo "There is not enough free space for FastFIB in $dir (free: $(free_gb "$dir") GB, needed: $NEEDED_GB GB)."
     fi
 }
-prepare_home() {  # create the folder $1 (changeable by this user only), check that programs can run from it, mark it; nothing when that worked
+prepare_home() {
     local dir="$1" created="" probe
     if [ ! -d "$dir" ]; then
         created="$dir"
@@ -174,7 +151,6 @@ prepare_home() {  # create the folder $1 (changeable by this user only), check t
         echo "Cannot set the permissions of the folder $dir."
         return
     fi
-    # A disk mounted 'noexec' lets files be written but no program be run from them.
     probe="$dir/.fastfib-run-test.$$"
     if ! { printf '#!/bin/sh\nexit 0\n' > "$probe" && chmod 700 "$probe"; } 2> /dev/null; then
         rm -f "$probe"
@@ -193,11 +169,10 @@ prepare_home() {  # create the folder $1 (changeable by this user only), check t
         || printf 'FastFIB install folder: uninstalling FastFIB deletes this whole folder.\n' > "$dir/$INSTALL_MARKER" \
         || echo "Cannot write to the folder $dir."
 }
-others_can_replace() {  # the first folder holding $1 in which someone else can rename or replace things; nothing when none
+others_can_replace() {
     local dir me user stop=/ home info mode owner group
     me="$(id -u)"
     user="$(id -un)"
-    # Inside the home folder only the folders up to it count: whoever can replace those can replace everything in it.
     home="$(cd "$HOME" 2> /dev/null && pwd -P)" || home=""
     case "$1/" in "$home"/*) [ -z "$home" ] || stop="$home" ;; esac
     dir="$(dirname "$1")"
@@ -206,8 +181,6 @@ others_can_replace() {  # the first folder holding $1 in which someone else can 
         if [ -n "$info" ]; then
             read -r mode owner group <<< "$info"
             mode=$((8#$mode))
-            # A folder's owner can always rename what is in it; others can when they may write to it
-            # and it lacks the sticky bit. A group named after the user is taken as the user's own.
             if { [ "$owner" != "$me" ] && [ "$owner" != 0 ]; } \
                 || { [ $((mode & 01000)) = 0 ] \
                     && { [ $((mode & 02)) != 0 ] || { [ $((mode & 020)) != 0 ] && [ "$group" != "$user" ]; }; }; }; then
@@ -225,7 +198,7 @@ risk_note() {
     say "Someone could use that to swap FastFIB for a program that would then run under your account."
     say "A folder that only you can change, such as one in your home folder, is safer."
 }
-installed_home() {  # the folder of an existing install: the one ~/.local/bin/fastfib starts, else the suggested one
+installed_home() {
     local target
     target="$(readlink "$HOME/.local/bin/fastfib" 2> /dev/null)" || target=""
     case "$target" in
@@ -239,7 +212,7 @@ installed_home() {  # the folder of an existing install: the one ~/.local/bin/fa
     is_install "$DEFAULT_HOME" || return 1
     printf '%s' "$DEFAULT_HOME"
 }
-choose_home() {  # first install, asked in the terminal: sets FASTFIB_HOME to the folder typed (or the suggested one)
+choose_home() {
     local choice dir problem risky answer
     say ""
     say "Where should FastFIB be installed? It needs about $NEEDED_GB GB."
@@ -313,13 +286,11 @@ if [ -n "$home" ]; then
 fi
 say "Install folder: $FASTFIB_HOME"
 
-# One installer at a time per folder, also across computers that share it (on a network drive).
 mkdir -p "$FASTFIB_HOME/state"
 exec 7<> "$FASTFIB_HOME/state/installer.lock"
 flock -n 7 || fail "FastFIB is already being installed or updated in $FASTFIB_HOME, on this or another computer.
 Wait for that to finish, then try again."
 
-# ---------------------------------------------------------------- version
 step "Finding the FastFIB version to install"
 if [ -n "${FASTFIB_VERSION:-}" ]; then
     version="$FASTFIB_VERSION"
@@ -327,7 +298,6 @@ else
     version="$(download_text "$RELEASES_URL/latest/download/VERSION" | tr -d '[:space:]')" \
         || fail "Cannot reach GitHub to find the latest FastFIB version. Check the internet connection and try again."
 fi
-# The version names a folder that is created and deleted: only "v", digits and dots are accepted.
 [[ "$version" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || fail "Unexpected FastFIB version name: '$version'"
 say "Version: $version"
 
@@ -335,14 +305,12 @@ release_dir="$FASTFIB_HOME/releases/$version"
 first_install=1
 [ -L "$FASTFIB_HOME/current" ] && first_install=0
 
-# Tools live inside FASTFIB_HOME, away from anything else on the system.
 export UV_CACHE_DIR="$FASTFIB_HOME/cache"
 export UV_PYTHON_INSTALL_DIR="$FASTFIB_HOME/python"
 export UV_PYTHON_PREFERENCE="only-managed"
 export UV_NO_CONFIG=1
 uv="$FASTFIB_HOME/uv/uv"
 
-# ---------------------------------------------------------------- install
 if [ -f "$release_dir/.installed" ]; then
     say "FastFIB $version is already installed."
 else
@@ -370,15 +338,11 @@ Free up space and update again."
     download "$base_url/$archive.sha256" "$tmp/$archive.sha256" || fail "Cannot download the checksum for FastFIB $version."
     (cd "$tmp" && sha256sum -c --quiet "$archive.sha256") || fail "The downloaded FastFIB file is damaged. Run the install command again."
 
-    # The environment records absolute paths, so it is built in its final folder.
     rm -rf "$release_dir"
     mkdir -p "$release_dir"
     tar -xzf "$tmp/$archive" -C "$release_dir" --strip-components=1
 
     step "Installing Python, PyTorch and FastFIB (about 6 GB; this can take 10 minutes or more)"
-    # Only third-party packages are installed; a .pth file puts the FastFIB source on
-    # the path. Building the two local packages with setuptools fails on NFS homes
-    # (it cannot delete its temporary folder while a file in it is still open).
     if ! (cd "$release_dir" && "$uv" sync --frozen --no-dev --python "$PYTHON_VERSION" \
         --no-install-package fastfib --no-install-package fastfib-server); then
         rm -rf "$release_dir"
@@ -410,11 +374,6 @@ PY
     touch "$release_dir/.installed"
 fi
 
-# ---------------------------------------------------------------- models
-# The trained models live outside the releases, so an update downloads only the files
-# that changed. Each release lists the models it expects, with their checksums, in
-# packaging/linux/models.sha256. This runs before the switch below, so a failed
-# download during an update leaves the current version in place.
 models_dir="$FASTFIB_HOME/models"
 manifest="$release_dir/packaging/linux/models.sha256"
 [ -f "$manifest" ] || fail "FastFIB $version has no list of trained models ($manifest)."
@@ -455,19 +414,11 @@ if [ "${#needed[@]}" -gt 0 ]; then
 else
     say "All trained models are present and intact."
 fi
-# The server looks for the models in the release's fastfib/models.
 rm -rf "$release_dir/fastfib/models"
 ln -s "$models_dir" "$release_dir/fastfib/models"
 
-# Switch to the new version in one step. This happens only after the new version
-# installed and passed its checks, so a failed update leaves the current version in place.
 ln -sfn "releases/$version" "$FASTFIB_HOME/current.new"
 mv -T "$FASTFIB_HOME/current.new" "$FASTFIB_HOME/current"
-# Remove the other versions, unless FastFIB is running from one of them on this or another
-# computer that shares this folder (an update started by the launcher, or an open FastFIB
-# window): every running launcher holds state/running.lock shared, so the exclusive lock is
-# free only when none runs. Deleting files in use fails on network home folders and breaks
-# the running copy. The launcher removes them when it next starts.
 (
     exec 8<> "$FASTFIB_HOME/state/running.lock"
     flock -x -n 8 || exit 0
@@ -476,17 +427,14 @@ mv -T "$FASTFIB_HOME/current.new" "$FASTFIB_HOME/current"
     done
 )
 
-# ---------------------------------------------------------------- shortcuts
 step "Adding FastFIB to the app menu and desktop"
 mkdir -p "$FASTFIB_HOME/bin"
 cat > "$FASTFIB_HOME/bin/fastfib" << EOF
-#!/bin/sh
 export FASTFIB_HOME='$FASTFIB_HOME'
 exec "\$FASTFIB_HOME/current/packaging/linux/fastfib-launcher" "\$@"
 EOF
 chmod +x "$FASTFIB_HOME/bin/fastfib"
 
-# The link is also how a later run of the install command finds this install folder.
 mkdir -p "$HOME/.local/bin"
 link_note=""
 if [ -e "$HOME/.local/bin/fastfib" ] && [ ! -L "$HOME/.local/bin/fastfib" ]; then
@@ -518,8 +466,6 @@ desktop_note=""
 if [ -n "$desktop_dir" ] && [ "$desktop_dir" != "$HOME" ] && [ -d "$desktop_dir" ]; then
     printf '%s\n' "$desktop_entry" > "$desktop_dir/fastfib.desktop"
     chmod +x "$desktop_dir/fastfib.desktop"
-    # Ubuntu's desktop (metadata::trusted) and Xfce (a checksum of the file) show
-    # new launchers as untrusted until these are set.
     if ! command -v gio > /dev/null \
         || ! gio set "$desktop_dir/fastfib.desktop" metadata::trusted true 2> /dev/null \
         || ! gio set "$desktop_dir/fastfib.desktop" metadata::xfce-exe-checksum \
@@ -528,7 +474,6 @@ if [ -n "$desktop_dir" ] && [ "$desktop_dir" != "$HOME" ] && [ -d "$desktop_dir"
     fi
 fi
 
-# Pin to the GNOME dock on the first install only, so a user who unpins it keeps it unpinned.
 if [ "$first_install" = 1 ] && command -v gsettings > /dev/null \
     && gsettings list-schemas 2> /dev/null | grep -qx org.gnome.shell; then
     favorites="$(gsettings get org.gnome.shell favorite-apps 2> /dev/null || true)"

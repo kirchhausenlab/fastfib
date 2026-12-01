@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gc
+from pathlib import Path
 from time import perf_counter
 
 import torch
@@ -25,49 +26,89 @@ from fastfib.ddp.utils import (
     sync_nodes,
 )
 from fastfib.logging.logging import finish_dashboard, init_dashboard, logger_info, set_logger
-from fastfib.progress import ProgressReporter
-from fastfib.models.utils import sync_object_from_rank, sync_step_from_rank
-from fastfib.optim.optim import adjust_learning_rate
-from fastfib.run.megacache import (
-    initialize_task_megacache,
-    maybe_load_task_megacache,
-    save_task_megacache,
+from fastfib.loss import PhotometricLoss
+from fastfib.models.models import get_input_memory_format
+from fastfib.models.utils import (
+    copy_checkpoint,
+    is_cuda_device,
+    sync_object_from_rank,
+    sync_step_from_rank,
+    to_device_tensor,
 )
-from fastfib.utils.utils import setup_run
+from fastfib.optim.optim import adjust_learning_rate, get_optimizer
+from fastfib.optim.scaler import NativeScaler
+from fastfib.progress import ProgressReporter
+from fastfib.run.megacache import TaskMegaCache
+from fastfib.utils.utils import get_model_ndim, setup_run
 
 
 class TrainingLoopBase:
-    """Shared step-based training engine for base, deblur, and fine-tune stages."""
-
     section_name = "train"
     stage_label = "train"
     megacache_mode = "train"
+    val_summary_key = "base"
     checkpoint_sync_fields: tuple[str, ...] = ()
-    # Whether the training loader keeps its workers between epochs (fine-tune stages release them).
     persistent_workers = True
+
+    def __init__(self, cfg, *, ddp_state=None, manage_process_group=True):
+        self.cfg = cfg
+        self.train_cfg = OmegaConf.select(self.cfg, self.section_name)
+        if self.train_cfg is None:
+            raise ValueError(f"{self.section_name} section is required.")
+        self.ddp_state = ddp_state
+        self.manage_process_group = bool(manage_process_group)
+        self.model_ndim = get_model_ndim(self.cfg)
+        self.input_memory_format = get_input_memory_format(
+            self.model_ndim,
+            channels_last_3d=self.train_cfg.channels_last_3d,
+        )
+        self.compute_dtype = torch.float16 if self.train_cfg.mixed_precision else torch.float32
+        self.last_val_loss = None
+        self.print_freq = int(self.train_cfg.print_freq)
+        self.clip_grad = float(self.train_cfg.clip_grad)
+
+        self.init_session()
+        self.init_model()
+        self.init_megacache()
+        self.init_dataloader()
 
     def log(self, message):
         return logger_info(message, self.rank)
 
     def _to_device_tensor(self, tensor, *, dtype=None):
-        tensor = tensor.to(
+        return to_device_tensor(
+            tensor,
             device=self.device,
             dtype=dtype,
-            non_blocking=True,
+            memory_format=self.input_memory_format,
+            model_ndim=self.model_ndim,
         )
-        return self._apply_input_memory_format(tensor)
 
-    def _apply_input_memory_format(self, tensor):
-        if self.input_memory_format is not None and tensor.ndim == (self.model_ndim + 2):
-            tensor = tensor.contiguous(memory_format=self.input_memory_format)
-        return tensor
+    def _unpack_batch(self, data):
+        return (
+            self._to_device_tensor(data["collated_input"], dtype=self.compute_dtype),
+            self._to_device_tensor(data["collated_target"], dtype=self.compute_dtype),
+            self._to_device_tensor(data["collated_input_stats"], dtype=torch.float32),
+            self._to_device_tensor(data["collated_mask"]),
+        )
 
     def _photometric_loss(self, pred, target, mask=None):
         if mask is None:
             return self.loss_fn(pred, target)
         return self.loss_fn.forward_masked(pred, target, mask)
 
-    def init_session_common(self, *, resume_section: str | None = None):
+    def _init_training_tools(self, model) -> None:
+        self.optimizer = get_optimizer(model, self.train_cfg)
+        self.scaler = NativeScaler(self.train_cfg.mixed_precision)
+        self.loss_fn = PhotometricLoss()
+        if self.train_cfg.optim.optim == "adamw":
+            fused = bool(self.optimizer.defaults.get("fused", False))
+            capturable = bool(self.optimizer.defaults.get("capturable", False))
+            self.log(f"AdamW settings: fused={fused}, capturable={capturable}")
+
+    def init_session(self):
+        if not hasattr(self, "train_cfg"):
+            self.train_cfg = OmegaConf.select(self.cfg, self.section_name)
         set_torch_backends()
         if self.ddp_state is None:
             self.world_size, self.rank, self.device = set_DDP()
@@ -83,8 +124,7 @@ class TrainingLoopBase:
                 self.train_cfg.train_dir,
                 self.cfg,
                 non_interactive=self.cfg.non_interactive,
-                resume_section=resume_section or self.section_name,
-                # What this stage reads: its data and the checkpoints it starts from.
+                resume_section=self.section_name,
                 inputs=[
                     OmegaConf.select(self.train_cfg, name, default=None)
                     for name in ("dataset_dir", "init_ckpt", "base_ckpt", "init_deblur_ckpt")
@@ -93,10 +133,7 @@ class TrainingLoopBase:
             set_logger(self.train_cfg.train_dir)
             self.dashboard = init_dashboard(self.cfg, section_name=self.section_name)
 
-        self.train_cfg.load_ckpt = sync_object_from_rank(
-            self.train_cfg.load_ckpt,
-            src=0,
-        )
+        self.train_cfg.load_ckpt = sync_object_from_rank(self.train_cfg.load_ckpt, src=0)
         for field_name in self.checkpoint_sync_fields:
             setattr(
                 self.train_cfg,
@@ -107,7 +144,10 @@ class TrainingLoopBase:
         self.log(f"# of processes = {self.world_size}")
         sync_nodes(self.world_size, self.device)
 
-    def init_dataloader_common(self):
+    def init_model(self):
+        raise NotImplementedError
+
+    def init_dataloader(self):
         self.enable_validation = self.train_cfg.enable_validation
         self.val_freq = self.train_cfg.val_freq
         self.train_loader = get_dataloader(
@@ -125,33 +165,41 @@ class TrainingLoopBase:
             )
 
     def megacache_model(self) -> dict:
-        """What the compiled model is built from, for the Mega-Cache key."""
         return {"network": self.network}
 
     def init_megacache(self, mode: str | None = None):
-        initialize_task_megacache(
-            self,
+        self.megacache = TaskMegaCache(
             cfg=self.cfg,
             section=self.train_cfg,
             run_dir=self.train_cfg.train_dir,
             mode=self.megacache_mode if mode is None else mode,
             model=self.megacache_model(),
+            device=self.device,
+            rank=self.rank,
+            world_size=self.world_size,
+            log=self.log,
         )
 
     def maybe_load_megacache(self, input_tensor):
-        maybe_load_task_megacache(
-            self,
-            input_tensor,
-            mixed_precision=self.train_cfg.mixed_precision,
-        )
+        self.megacache.maybe_load(input_tensor, mixed_precision=self.train_cfg.mixed_precision)
 
     def save_megacache(self):
-        save_task_megacache(self)
+        self.megacache.save()
 
     def resolve_load_ckpt_path(self):
         return resolve_load_ckpt_path(self.train_cfg.load_ckpt)
 
-    def print_train_loss(self, train_loss, grad_norm, print_time):
+    def _write_checkpoint(self, save_ckpt_path: Path, save_step: int) -> bool:
+        raise NotImplementedError
+
+    def save_model(self, step=None):
+        save_step = int(self.step if step is None else step)
+        zfill = len(str(self.train_cfg.optim.total_steps))
+        save_ckpt_path = Path(self.train_cfg.train_dir) / (str(save_step).zfill(zfill) + ".pt")
+        if self._write_checkpoint(save_ckpt_path, save_step):
+            copy_checkpoint(save_ckpt_path, Path(self.train_cfg.train_dir) / "last.pt")
+
+    def print_train_loss(self, train_loss, grad_norm, print_time) -> None:
         self.dashboard.log(
             build_dashboard_payload(self.optimizer, train_loss, grad_norm=grad_norm),
             step=self.step,
@@ -163,10 +211,8 @@ class TrainingLoopBase:
             message += f", grad norm: {float(grad_norm):.6f}"
         message += f", E.T.: {(perf_counter() - print_time):.3f}s"
         self.log(message)
-        return {key: 0 for key in train_loss.keys()}, 0.0
 
     def _stop_on_bad_event(self):
-        """Every rank sees the same reduced window, so all of them stop here together."""
         message = deferred_bad_event_message(print_freq=self.print_freq)
         if self.rank == 0:
             self.log(message)
@@ -184,16 +230,10 @@ class TrainingLoopBase:
         self._dashboard_closed = True
 
     def release_resources(self) -> None:
-        """Release task-owned workers and accelerator resources."""
-
         self.close_dashboard()
 
         device = getattr(self, "device", None)
-        uses_cuda = isinstance(device, int)
-        if isinstance(device, torch.device):
-            uses_cuda = device.type == "cuda"
-        elif isinstance(device, str):
-            uses_cuda = device.startswith("cuda")
+        uses_cuda = is_cuda_device(device)
         if uses_cuda and torch.cuda.is_available():
             torch.cuda.synchronize(device=device)
 
@@ -201,6 +241,7 @@ class TrainingLoopBase:
             "train_loader",
             "val_loader",
             "dashboard",
+            "megacache",
             "optimizer",
             "scaler",
             "loss_fn",
@@ -225,14 +266,67 @@ class TrainingLoopBase:
     def enter_train_mode(self) -> None:
         self.model.train()
 
+    def enter_eval_mode(self) -> None:
+        self.model.eval()
+
     def after_validation(self) -> None:
         self.enter_train_mode()
 
     def training_parameters(self):
         return self.model.parameters()
 
+    def validation_loss_keys(self) -> tuple[str, ...]:
+        return (self.val_summary_key,)
+
     def compute_training_loss(self, data, *, current_step: int):
         raise NotImplementedError
+
+    def compute_validation_loss(self, x, target, input_stats, mask, *, step: int) -> dict[str, torch.Tensor]:
+        raise NotImplementedError
+
+    def run_validation_step(self, step: int):
+        if not self.enable_validation or self.val_loader is None:
+            return None
+
+        self.enter_eval_mode()
+        val_loss_sums = {
+            key: torch.zeros((), device=self.device, dtype=torch.float64) for key in self.validation_loss_keys()
+        }
+        sample_count = torch.zeros((), device=self.device, dtype=torch.float64)
+
+        with torch.inference_mode():
+            for data in self.val_loader:
+                x, target, input_stats, mask = self._unpack_batch(data)
+                loss_dict = self.compute_validation_loss(x, target, input_stats, mask, step=step)
+                batch_size = float(x.shape[0])
+                sample_count += batch_size
+                for key, value in loss_dict.items():
+                    if key not in val_loss_sums:
+                        val_loss_sums[key] = torch.zeros((), device=self.device, dtype=torch.float64)
+                    val_loss_sums[key] += value.detach().to(torch.float64) * batch_size
+
+        if self.world_size > 1 and dist.is_available() and dist.is_initialized():
+            dist.all_reduce(sample_count, op=dist.ReduceOp.SUM)
+            for value in val_loss_sums.values():
+                dist.all_reduce(value, op=dist.ReduceOp.SUM)
+
+        if float(sample_count.item()) <= 0:
+            raise ValueError("Validation dataloader produced zero samples.")
+
+        val_loss = {key: float((value / sample_count).item()) for key, value in val_loss_sums.items()}
+
+        if self.rank == 0:
+            message = f"Step {step} :: validation loss: "
+            message += ", ".join(f"{value:.6f} ({key})" for key, value in val_loss.items())
+            self.log(message)
+
+            dashboard_payload = {f"val/{key}": value for key, value in val_loss.items()}
+            dashboard_payload["val_loss"] = val_loss[self.val_summary_key]
+            self.dashboard.log(dashboard_payload, step=self.step)
+
+        self.last_val_loss = val_loss
+        sync_nodes(self.world_size, self.device)
+        return val_loss
 
     def run_training(self):
         self.step = int(self.load_or_initialize_training_state())
@@ -314,7 +408,6 @@ class TrainingLoopBase:
                     self.save_model(step=current_step)
                     last_saved_step = current_step
             elif self.step % self.train_cfg.save_freq == 0:
-                # Never overwrite last.pt with corrupted weights when a non-finite step occurred between prints.
                 if train_window["bad_event"] or self.world_size > 1:
                     bad_flag = torch.tensor(
                         1 if train_window["bad_event"] else 0,

@@ -44,7 +44,6 @@ import { ActionBar, Page, Panel } from "../ui/Layout";
 
 type PickerTarget = { kind: "dataset"; pairId: string; role: DetectorRole } | { kind: "checkpoint" };
 
-/** The Advanced fields as typed text: the Denoise template of a 2D or 3D model, read from the server. */
 type AdvancedPreset = {
   baseBatch: string;
   baseIterations: string;
@@ -67,7 +66,6 @@ function presetFromDefaults(defaults: DenoiseDefaults): AdvancedPreset {
   };
 }
 
-// Shown until the templates are read.
 const EMPTY_PRESET: AdvancedPreset = {
   baseBatch: "",
   baseIterations: "",
@@ -78,10 +76,8 @@ const EMPTY_PRESET: AdvancedPreset = {
   upperQuantile: "",
 };
 type Direction = BundledDenoiseModel["direction"];
-// Fine-tuning needs at least this many iterations: the deblur sigma ramp takes 500.
 const MIN_ITERATIONS = 1000;
 
-/** "3D · deblur model (sigma_max 6)" for a custom checkpoint, from its record. */
 function describeCheckpoint(info: DenoiseCheckpointInfo): string {
   return [
     info.dimension.toUpperCase(),
@@ -161,9 +157,7 @@ export default function DenoisePage() {
   }>({ loading: false, error: null, data: null });
   const [finetune, setFinetune] = useState(true);
   const [deblur, setDeblur] = useState(false);
-  // Deblur strength per axis of the model (Z, Y, X; Y, X in 2D), in pixels.
   const [deblurStrength, setDeblurStrength] = useState<string[]>([]);
-  // A bundled model is chosen by its 2D/3D, name ("1 nm") and detector direction.
   const [bundledModels, setBundledModels] = useState<{
     loading: boolean;
     error: string | null;
@@ -175,7 +169,6 @@ export default function DenoisePage() {
   const [compress, setCompress] = useState(false);
   const [useCompile, setUseCompile] = useState(true);
   const [deleteDataset, setDeleteDataset] = useState(true);
-  // The Advanced defaults of 2D and of 3D, from the server's Denoise templates.
   const [presets, setPresets] = useState<Record<DenoiseDimension, AdvancedPreset> | null>(null);
   const [presetsError, setPresetsError] = useState<string | null>(null);
   const [presetsAttempt, setPresetsAttempt] = useState(0);
@@ -189,12 +182,9 @@ export default function DenoisePage() {
   const [upperQuantile, setUpperQuantile] = useState("");
   const gpus = useGpuInput();
   const checkpointNoteId = useId();
-  // The 2D/3D whose batch presets and default output names are in place.
   const [appliedDimension, setAppliedDimension] = useState<DenoiseDimension>("3d");
-  // The same value for the one-time load of the defaults, which may finish after a 2D/3D change.
   const appliedDimensionRef = useRef<DenoiseDimension>("3d");
   appliedDimensionRef.current = appliedDimension;
-  // The model whose Deblur defaults are in place.
   const appliedModelRef = useRef<string | null>(null);
   const queue = useQueuedSubmit<DenoiseRunPayload, DenoiseConflict>(startDenoiseJob, () => "Denoise job queued.");
   const runBusy = queue.busy;
@@ -202,7 +192,6 @@ export default function DenoisePage() {
   const setRunError = queue.setError;
 
   const validationPassed = Boolean(validation.data?.valid);
-  // Outputs go next to the inputs unless a save directory is chosen for this validated set.
   const { saveDir: effectiveSaveDir, setSaveDir } = useSaveDirectory(
     validation.data,
     validation.data?.valid
@@ -232,7 +221,6 @@ export default function DenoisePage() {
         : !selectedBundled
           ? "No bundled model for this choice."
           : selectedBundled.error;
-  // The model's record decides 2D/3D (a bundled model's, or a custom checkpoint's once read).
   const modelDimension: DenoiseDimension | null = custom ? (customInfo?.dimension ?? null) : dimension;
   const effectiveDimension: DenoiseDimension = modelDimension ?? appliedDimension;
   const modelSigmaMax = custom ? customInfo?.sigmaMax : selectedBundled?.error ? null : selectedBundled?.sigmaMax;
@@ -271,7 +259,6 @@ export default function DenoisePage() {
     setInferenceBatchSize(preset.inferenceBatch);
   };
 
-  // The Advanced defaults, read once from the Denoise templates and put in place for the current 2D/3D.
   useEffect(() => {
     const controller = new AbortController();
     const options = { signal: controller.signal };
@@ -294,7 +281,6 @@ export default function DenoisePage() {
     return () => controller.abort();
   }, [presetsAttempt]);
 
-  // The bundled models, read once.
   useEffect(() => {
     const controller = new AbortController();
     setBundledModels({ loading: true, error: null, data: null });
@@ -314,8 +300,6 @@ export default function DenoisePage() {
     return () => controller.abort();
   }, [bundledModelsAttempt]);
 
-  // Deblur starts off for every model, its strength at the model's sigma_max. Applied only when the
-  // model changes, not while a custom checkpoint is being read or when switching back to the same model.
   const modelKey = custom
     ? customInfo
       ? `custom:${customInfo.path}:${customInfo.kind}:${sigmaMax?.join(",")}`
@@ -328,14 +312,10 @@ export default function DenoisePage() {
     appliedModelRef.current = modelKey;
     setDeblur(false);
     setDeblurStrength(sigmaMax === null ? [] : sigmaMax.map(String));
-    // modelKey stands for the model; the other values are read when it changes.
   }, [modelKey]);
 
-  // 2D/3D (chosen, or a custom checkpoint's) changes the batch presets and the default output names;
-  // the validation stays. Names the user edited are kept.
   useEffect(() => {
     if (modelDimension === null || modelDimension === appliedDimension) return;
-    // Before the templates are read there is nothing to apply; they are applied when they arrive.
     if (presets) applyBatchPreset(presets[modelDimension]);
     if (validation.data?.valid) {
       const before = defaultOutputNames(validation.data, appliedDimension);
@@ -343,10 +323,8 @@ export default function DenoisePage() {
       setOutputNames((names) => names.map((name, idx) => (name === before[idx] ? after[idx] : name)));
     }
     setAppliedDimension(modelDimension);
-    // Runs only when the model's 2D/3D changes.
   }, [modelDimension]);
 
-  // Read what a custom checkpoint is as soon as its path settles.
   useEffect(() => {
     const path = checkpointPath.trim();
     if (!custom || !path) {
@@ -475,7 +453,6 @@ export default function DenoisePage() {
       return name;
     };
 
-    // Fine-tuning fields are checked only when they are used; otherwise their defaults are sent.
     const finetuneField = (value: string, fallback: string, label: string, used: boolean, minimum = 1) =>
       used ? parsePositiveInteger(value, label, setRunError, minimum) : Number(fallback);
     const deblurUsed = effectiveFinetune && effectiveDeblur;

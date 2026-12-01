@@ -10,7 +10,6 @@ from fastfib.utils.utils import get_args, parse_config
 
 
 def _filled(cfg):
-    """A packaged default with the values it leaves to the user: run folder, training sets, sigma_max."""
     cfg.exp_dir = "/tmp/fastfib-test"
     cfg.data.train_load_dir_list = [["/tmp/a", "/tmp/b"]]
     cfg.train_deblur.sigma_max = [6.0] * int(cfg.model_ndim)
@@ -18,7 +17,6 @@ def _filled(cfg):
 
 
 def _parse_filled(path):
-    """parse_config of a filled packaged default."""
     import tempfile as _tempfile
 
     with _tempfile.TemporaryDirectory() as tmpdir:
@@ -35,7 +33,6 @@ class ConfigValidationTests(unittest.TestCase):
             return top_level
         return root / "src" / "fastfib" / "config" / name
 
-    # The paths the Denoise page fills in, which command-line use must set (they are ??? in the templates).
     TEMPLATE_PATHS = [
         "exp_dir=/runs/example",
         "data.train_load_dir_list=[[/data/InLens,/data/ESB]]",
@@ -98,7 +95,6 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertEqual(cfg.finetune.deblur.optim.total_steps, 2000)
         self.assertEqual(cfg.finetune.base.optim.warmup_steps, 250)
         self.assertEqual(cfg.finetune.deblur.sigma_ramp_steps, 500)
-        # The network and sigma_max come from the checkpoint; deblur is off unless a strength is set.
         self.assertNotIn("sigma_max", cfg.finetune.deblur)
         self.assertNotIn("model", cfg)
         self.assertEqual(cfg.inference.sigma, [0.0, 0.0, 0.0])
@@ -152,7 +148,6 @@ class ConfigValidationTests(unittest.TestCase):
         for template in (two, three):
             self.assertNotIn("model", template)
             self.assertNotIn("sigma_max", template["finetune"]["deblur"])
-        # How the job runs: dimension, patches, batch sizes, memory layout and the zero deblur strength.
         run_settings = [
             ("model_ndim",),
             ("data", "patch_shape"),
@@ -184,13 +179,11 @@ class ConfigValidationTests(unittest.TestCase):
 
     def test_finetune_config_is_valid_for_inference_command(self) -> None:
         cfg = self._load_template("config_finetune_3d.yaml")
-        # Any strength is accepted here: inference checks it against the checkpoint's recorded sigma_max.
         cfg.inference.sigma = [6, 6, 6]
         parsed = self._parse_temp_cfg(cfg, command="inference")
         self.assertEqual(parsed.inference.sigma, [6.0, 6.0, 6.0])
 
     def test_finetune_deblur_sigma_max_is_refused(self) -> None:
-        # Fine-tuning takes sigma_max from the checkpoint's record; the key is unknown to the stage.
         cfg = self._load_template("config_finetune_3d.yaml")
         cfg.finetune.deblur.sigma_max = [6, 6, 6]
         with self.assertRaisesRegex(ValueError, "Unknown config key\\(s\\): finetune\\.deblur\\.sigma_max\\."):
@@ -220,7 +213,6 @@ class ConfigValidationTests(unittest.TestCase):
         parsed = self._parse_temp_cfg(cfg, command="inference")
         self.assertEqual((parsed.inference.output_dir, parsed.inference.output_bits), ("/runs/denoised", 16))
         self.assertTrue(parsed.inference.compress)
-        # Unset, the planes go to <inference_dir>/output.
         self.assertEqual(self._parse_template("config_finetune_3d.yaml", command="inference").inference.output_dir, "")
 
     def test_every_packaged_and_template_config_validates(self) -> None:
@@ -283,7 +275,6 @@ class ConfigValidationTests(unittest.TestCase):
         del cfg.model
         with self.assertRaisesRegex(ValueError, "model section is required"):
             self._parse_temp_cfg(cfg, command="train")
-        # Inference and fine-tuning read the network from the checkpoint.
         parsed = self._parse_temp_cfg(cfg, command="inference")
         self.assertNotIn("model", parsed)
         self.assertNotIn("model", self._parse_template("config_finetune_2d.yaml", command="finetune"))
@@ -592,8 +583,7 @@ class SetupRunTests(unittest.TestCase):
             with self.assertRaises(OutputNotReplaceable) as refused:
                 setup_run(folder, cfg, non_interactive=True)
             self.assertIn("was not written by FastFIB", str(refused.exception))
-            # Answering "yes" to the overwrite question does not change that.
-            with patch("fastfib.utils.utils.prompt", return_value=True), self.assertRaises(OutputNotReplaceable):
+            with patch("fastfib.utils.run_setup.prompt", return_value=True), self.assertRaises(OutputNotReplaceable):
                 setup_run(folder, cfg, non_interactive=False)
             self.assertEqual((folder / "slice_0001.tif").read_bytes(), b"data")
             self.assertFalse((folder / "config.yaml").exists())
@@ -621,7 +611,6 @@ class SetupRunTests(unittest.TestCase):
                 setup_run(folder, OmegaConf.create({}), non_interactive=True, inputs=[None, "", base])
             self.assertIn("contains an input of this run", str(refused.exception))
             self.assertEqual(base.read_bytes(), b"base model")
-            # The same folder without that input is replaced as before.
             self.assertTrue(
                 setup_run(folder, OmegaConf.create({}), non_interactive=True, inputs=[Path(tmp) / "other.pt"])
             )
@@ -635,7 +624,7 @@ class SetupRunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "inference"
             folder.mkdir()
-            with patch("fastfib.utils.utils.prompt", return_value=False), self.assertRaises(SystemExit) as stop:
+            with patch("fastfib.utils.run_setup.prompt", return_value=False), self.assertRaises(SystemExit) as stop:
                 setup_run(folder, OmegaConf.create({}), resumable=False)
             self.assertEqual(str(stop.exception.code), f"Not overwriting {folder}; stopped.")
             self.assertTrue(folder.is_dir())

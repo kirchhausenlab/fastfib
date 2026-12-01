@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
-# Assemble the Linux release files for TAG into OUT_DIR:
-#   fastfib-TAG.tar.gz (+ .sha256)  committed source + built web UI + VERSION
-#   install.sh, VERSION             fetched by the one-line install and the launcher
-# Build the web UI first (npm --prefix apps/web run build).
 set -euo pipefail
 
 tag="${1:?usage: build-release.sh TAG OUT_DIR}"
 out="${2:?usage: build-release.sh TAG OUT_DIR}"
-# The installer accepts exactly this form: "v", then numbers separated by dots.
 [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || { echo "Release tags look like v0.1.0 (got '$tag')." >&2; exit 1; }
 
 root="$(git rev-parse --show-toplevel)"

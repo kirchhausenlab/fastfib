@@ -40,7 +40,6 @@ export function Panel({
 }: Omit<HTMLAttributes<HTMLElement>, "title"> & {
   title?: ReactNode;
   actions?: ReactNode;
-  /** Show only the header. */
   collapsed?: boolean;
   bodyClassName?: string;
 }) {

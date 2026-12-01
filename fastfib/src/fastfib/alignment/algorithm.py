@@ -1,9 +1,3 @@
-"""Paired rigid registration and the fine row evidence; the deformation rule is in deformation.py.
-
-No dataset paths, experiment identifiers, image exports, or process pools belong here.
-Arrays are uint8 XY planes; all displacement vectors are in YX pixel order.
-"""
-
 from .numerics import column_blocks, longest_run, parallel_map, valid_mask
 
 import numpy as np
@@ -25,7 +19,6 @@ PATCH_CONFIG = Config()
 
 
 def proposal_centers(row):
-    """Every shift a patch proposal record names: its choice, candidates, competitors and plates."""
     out = [
         row[k]
         for k in (
@@ -45,21 +38,12 @@ def proposal_centers(row):
 
 
 def patch_proposals(images, xy_nm):
-    """Patch proposals of a pair ``images`` [role][earlier, later]: score role, both equally, fit role."""
     evidence = [build_evidence(*images[0], xy_nm, PATCH_CONFIG)]
-    # One detector in both roles (the same list twice) has the same evidence twice.
     evidence.append(evidence[0] if images[1] is images[0] else build_evidence(*images[1], xy_nm, PATCH_CONFIG))
     return [analyze_evidence(joint_evidence(*evidence, weight), PATCH_CONFIG) for weight in (0.0, 0.5, 1.0)]
 
 
 def multiscale_proposals(a, b, keep_clipped):
-    """Rigid proposals of one detector's pair from filtered, resized working copies.
-
-    The coarse-to-fine patch estimate, its refinement on band-pass images, and, when that
-    refinement scores low, a phase-correlation alternative. The working copies serve only these
-    proposals; the rigid shift is chosen on the raw intensities. Pixels at <=1 or >=254 count as
-    missing, like padding (255), unless ``keep_clipped``: then only padding is missing.
-    """
     from skimage.registration import phase_cross_correlation
 
     if keep_clipped:
@@ -99,7 +83,6 @@ def multiscale_proposals(a, b, keep_clipped):
 
 
 def select_rigid(images, centers, index):
-    """The rigid shift of pair ``index`` among the candidates within 3 px of ``centers``."""
     record, support = ordinary_selection(
         images,
         candidate_grid(centers, 3),
@@ -111,14 +94,6 @@ def select_rigid(images, centers, index):
 
 
 def fine_evidence(images, initial, outer):
-    """Fit-role score surfaces of single rows for the fine fit, against both neighbours.
-
-    Rows are every 16th row and every row within 16 of a change of ``initial`` by more than
-    0.15 px. A row's columns are the longest run valid in all three slices with a 100-px margin;
-    they are cut into eight windows, and the surface against each neighbour is the mean NCC of
-    the even (fitting) windows. The next neighbour's surface is moved by ``outer`` and the two are
-    averaged. Rows whose valid run is shorter than 512 px have zero surfaces (shifted, -1 outside).
-    """
     h, w = images[0][0].shape
     radius = 100
     changing = np.r_[False, np.max(np.abs(np.diff(initial, axis=0)), axis=1) > 0.15]
@@ -149,13 +124,11 @@ def fine_evidence(images, initial, outer):
         domains[i] = left, right
         for half in (0, 1):
             counts[half, i] = np.sum(column_blocks(right - left) == half)
-        # Rows narrower than 512 px get zero surfaces; the next neighbour's zero surface still
-        # receives the out-of-domain -1 when it is shifted below.
         means = []
         for idx in (0, 2):
             if right - left < 512:
                 means.append(np.zeros((201, 201), np.float32))
-                continue  # the loop over the two neighbours
+                continue
             edges = np.linspace(left, right, 9, dtype=int)
             windows = [
                 cv2.matchTemplate(
@@ -180,9 +153,7 @@ def fine_evidence(images, initial, outer):
             )
         )
 
-    # Every row writes only its own entries: the rows are independent pieces of work.
     parallel_map(one, enumerate(positions))
-    # Even rows without a valid domain have the shifted-zero surface's -1 border.
     empty = domains[:, 1] == 0
     if empty.any():
         joint[empty] = 0.5 * map_coordinates(

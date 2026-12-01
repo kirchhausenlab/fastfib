@@ -1,5 +1,3 @@
-"""Published model files hold the weights and the record only, and load wherever a model is used."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -78,10 +76,9 @@ def test_published_files_keep_weights_and_record_and_drop_the_training_state(tmp
     assert "optimizer" in torch.load(tmp_path / "trained" / "2d" / "toy" / "base" / "last.pt", weights_only=True)
     assert base_file.stat().st_size < (tmp_path / "trained" / "2d" / "toy" / "base" / "last.pt").stat().st_size
 
-    # Everything Denoise and fine-tuning do with a bundled model works on the published file.
     assert read_record(base_file) == _BASE_RECORD
     assert read_record(deblur_file) == _DEBLUR_RECORD
-    for file in (base_file, deblur_file):  # a deblur file carries its base
+    for file in (base_file, deblur_file):
         loaded = _model(99)
         assert load_base_weights_only_ckpt(file, loaded) == 42
         assert _equal(loaded, base)

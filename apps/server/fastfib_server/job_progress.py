@@ -1,10 +1,3 @@
-"""Progress and remaining-time estimates for jobs run as a sequence of subprocess stages.
-
-Stages report through ``FASTFIB_PROGRESS`` lines (see ``fastfib.progress``): a step name,
-``done``/``total`` and optionally the stage's completed ``fraction``. The server sets
-``FASTFIB_PROGRESS_LINES=1`` in each stage's environment so the processes emit them.
-"""
-
 from __future__ import annotations
 
 import json
@@ -14,13 +7,11 @@ from typing import Any
 PREFIX = "FASTFIB_PROGRESS "
 ENV = "FASTFIB_PROGRESS_LINES"
 
-# A stage's own estimate is shown only after this much of it and this many seconds.
 _MIN_FRACTION = 0.01
 _MIN_SECONDS = 5.0
 
 
 def parse_progress_line(line: str) -> dict[str, Any] | None:
-    """Return the record of a progress line, or None for any other line."""
     if not line.startswith(PREFIX):
         return None
     try:
@@ -36,12 +27,8 @@ def parse_progress_line(line: str) -> dict[str, Any] | None:
 @dataclass
 class Stage:
     label: str
-    # Stages of one kind (for example each pair's inference) take comparable time; a finished
-    # one estimates those still to come. Stages of a kind not yet seen have no estimate.
     kind: str
     weight: float = 1.0
-    # Shares of the stage by step-name prefix, in run order, for processes that report steps
-    # without a fraction (the fine-tune runs its base and deblur steps in one process).
     steps: dict[str, float] | None = None
 
 
@@ -83,7 +70,6 @@ class StageProgress:
                 fraction = (before + steps[name] * within) / sum(steps.values())
         if fraction is None:
             fraction = within
-        # Stages report monotone fractions; a new step that restarts its count must not move back.
         self.stage_fraction = max(self.stage_fraction, fraction)
         self.step = f"{record['stage']} {done}/{total}" if total > 0 else record["stage"]
 
@@ -106,7 +92,6 @@ class StageProgress:
         return elapsed * (1.0 - self.stage_fraction) / self.stage_fraction
 
     def eta_seconds(self, now: float) -> float | None:
-        """Remaining time of the whole job, or None while a later stage's kind has no finished example."""
         current = self.stage_eta_seconds(now)
         if current is None:
             return None

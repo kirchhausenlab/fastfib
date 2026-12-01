@@ -1,41 +1,28 @@
 import { request, requestJson } from "./http";
 import type { DatasetValidationItem } from "./preprocess";
 
-/** "both": every detector of the set; one detector takes both roles of the method. */
 export type AlignWith = "both" | "primary" | "secondary";
-/** An overridable method constant: a number, or a list of integers. */
 export type AlignSettingValue = number | number[];
 type AlignOptions = {
-  /** Square XY pixel size in nm (validated at 1 and 5). */
   xyNm: number;
-  /** Z step: nominal thickness of one milling step in nm; null uses the XY pixel size. */
   zNm: number | null;
-  /** Refine accepted deformations row by row. */
   fineFit: boolean;
-  /** Estimate the depth of every slice and write the stack resampled to evenly spaced depths. */
   even: boolean;
-  /** Lossless deflate compression of the output TIFFs. */
   compress: boolean;
-  /** "keep" each set's input bit depth, or 8 / 16 for every set. */
   outputBits: "keep" | 8 | 16;
-  /** Quantiles of the intensity window of 16-bit input. */
   windowQuantiles: [number, number];
   alignWith: AlignWith;
   deformations: boolean;
   multiSeparation: boolean;
   bandCorrection: boolean;
   removeLean: boolean;
-  /** Rigid proposals use clipped pixels instead of treating them like padding. */
   keepClipped: boolean;
-  /** null: every GPU the server sees. */
   gpuIndices: number[] | null;
-  /** Overridden method constants by name. */
   settings: Record<string, AlignSettingValue>;
 };
 export type AlignSetting = {
   name: string;
   kind: "int" | "float" | "ints";
-  /** The value the method was validated with. */
   default: AlignSettingValue;
   description: string;
 };
@@ -81,7 +68,6 @@ export async function validateAlignDatasets(
   });
 }
 
-/** Queue one Align job per detector set and return their ids; a ConflictsError<AlignConflict> asks to confirm replacing outputs. */
 export async function startAlignJob(payload: {
   saveDir: string;
   pairs: Array<{

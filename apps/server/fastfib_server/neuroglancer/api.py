@@ -58,8 +58,6 @@ class VoxelSizeNmModel(BaseModel):
 
 
 class LayerOffsetModel(BaseModel):
-    """Position of a layer's first voxel in the dataset, in voxels (see validation.LayerInput)."""
-
     x: int = Field(0, ge=0)
     y: int = Field(0, ge=0)
     z: int = Field(0, ge=0)
@@ -70,7 +68,6 @@ class LayerRequestModel(BaseModel):
     kind: Literal["image", "segmentation"]
     source_dir: str = Field(..., min_length=1)
     offset_xyz: LayerOffsetModel = Field(default_factory=LayerOffsetModel)
-    # Segmentation layers only: "#RRGGBB" (see validation.LayerInput); empty or null: none.
     color: str | None = None
 
 
@@ -81,8 +78,6 @@ class BoxSizeModel(BaseModel):
 
 
 class BoxRequestModel(BaseModel):
-    """A labelled box with no data, in voxels (see validation.BoxInput)."""
-
     name: str = Field(..., min_length=1)
     offset_xyz: LayerOffsetModel = Field(default_factory=LayerOffsetModel)
     size_xyz: BoxSizeModel
@@ -104,7 +99,6 @@ class ConversionRequestModel(BaseModel):
     validation_id: str | None = None
     description: str = Field(default="", max_length=DESCRIPTION_MAX_LENGTH)
     hashtags: list[str] = Field(default_factory=list, max_length=64)
-    # Also copy each layer's source TIFFs into <name>_tiff/<layer>/ (off: no _tiff folder).
     include_tiffs: bool = False
 
 
@@ -359,7 +353,6 @@ def _run_conversion_job(
             on_progress=on_progress,
         )
     except Exception as exc:
-        # A cancelled conversion (ConversionCancelled) ends stopped: its stop event is set.
         with job.lock:
             job.eta_seconds = None
         jobs_api.finish_job(job, exc)
@@ -449,7 +442,6 @@ def datasets_endpoint(
     hashtag: list[str] = Query(default_factory=list),
     library_root: str | None = Query(None),
 ) -> dict:
-    """The library's ready datasets that match, its hashtags, and the datasets whose manifest is unreadable."""
     library_root = get_library_root(library_root)
     roots = _allowed_roots()
     _require_library_root_allowed(library_root, roots)
@@ -462,10 +454,9 @@ def datasets_endpoint(
         manifests,
         text_filter=filter,
         hashtags=hashtag,
-        sort=sort,  # type: ignore[arg-type]
-        order=order,  # type: ignore[arg-type]
+        sort=sort,
+        order=order,
     )
-    # Hashtags of the whole library, so a filter can be widened again from the same list.
     return {
         "libraryRoot": str(library_root),
         "datasets": datasets,

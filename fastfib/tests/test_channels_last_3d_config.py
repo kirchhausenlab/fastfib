@@ -10,7 +10,6 @@ from fastfib.utils.utils import parse_config
 
 
 def _filled(cfg):
-    """A packaged default with the values it leaves to the user: run folder, training sets, sigma_max."""
     cfg.exp_dir = "/tmp/fastfib-test"
     cfg.data.train_load_dir_list = [["/tmp/a", "/tmp/b"]]
     cfg.train_deblur.sigma_max = [6.0] * int(cfg.model_ndim)

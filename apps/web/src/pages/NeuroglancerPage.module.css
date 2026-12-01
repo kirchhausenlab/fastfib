@@ -41,7 +41,6 @@
   gap: var(--space-3);
 }
 
-/* One line between sections; the Advanced options disclosure draws its own. */
 .section + .section {
   padding-top: var(--space-4);
   border-top: 1px solid var(--color-border);
@@ -237,7 +236,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Library: the dataset list on the left, the chosen dataset on the right. */
 .libraryLayout {
   display: grid;
   grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
@@ -317,7 +315,6 @@
   background: var(--color-surface);
 }
 
-/* Title, description and hashtags, with the layer previews on the right. */
 .detailIntro {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 200px;
@@ -346,7 +343,6 @@
   border-radius: var(--radius-control);
 }
 
-/* White around the whole image, matching the white no-data mask inside the previews. */
 .cover[data-mode="full"] {
   background: #ffffff;
 }
@@ -371,7 +367,6 @@ a.cover:focus-visible {
   object-fit: contain;
 }
 
-/* Single-character icons (✎ ‹ ›) read too small at body size. */
 .glyph {
   font-size: var(--font-size-lg);
   line-height: 1;
@@ -384,7 +379,6 @@ a.cover:focus-visible {
   gap: var(--space-1);
 }
 
-/* The name of the previewed layer, readable on dark data and on the white Full background. */
 .coverLabel {
   position: absolute;
   left: var(--space-1);
@@ -468,7 +462,6 @@ a.cover:focus-visible {
   border-radius: var(--radius-panel);
 }
 
-/* Drawn as the group's header bar rather than set into the border. */
 .volumeGroupLegend {
   float: left;
   width: 100%;
@@ -565,7 +558,6 @@ a.cover:focus-visible {
   gap: 6px;
 }
 
-/* Hashtags keep their case; the shared badge capitalizes status words. */
 .hashtagChips span {
   text-transform: none;
 }
@@ -575,7 +567,6 @@ a.cover:focus-visible {
   gap: var(--space-3);
 }
 
-/* Four lines by default instead of the shared textarea minimum; it still resizes. */
 textarea.convertDescription {
   min-height: 0;
 }

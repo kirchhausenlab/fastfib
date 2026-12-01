@@ -117,20 +117,17 @@ it("sends the chosen detectors, steps, outputs and changed method settings", asy
   await user.clear(xy);
   await user.type(xy, "5");
   await user.type(screen.getByLabelText("Z step (nm)"), "4.5");
-  // Off on XY turns off the whole correction within slices, fine fit and band correction included.
   await user.click(screen.getByRole("checkbox", { name: "On XY" }));
   expect(screen.getByRole("checkbox", { name: "Band correction" })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: "Fine fit" })).toBeDisabled();
   await user.click(screen.getByRole("checkbox", { name: "On XY" }));
   await user.click(screen.getByRole("checkbox", { name: "Remove slow drift" }));
   await user.click(screen.getByRole("checkbox", { name: "Compress" }));
-  // 8-bit data: remain by default; 16-bit output and the note on Denoise on request.
   expect(screen.getByText("Your data is 8-bit.")).toBeInTheDocument();
   expect(screen.queryByText("Denoise accepts 8-bit data only.")).not.toBeInTheDocument();
   await user.click(screen.getByRole("radio", { name: "Convert to 16-bit" }));
   expect(screen.getByText("Denoise accepts 8-bit data only.")).toBeInTheDocument();
   expect(screen.queryByLabelText("Lower quantile")).not.toBeInTheDocument();
-  // Every detector is saved: no checkbox to leave one out.
   expect(screen.queryByRole("checkbox", { name: /^Save / })).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "GPU 0" })).toBeChecked());
   await user.click(screen.getByRole("checkbox", { name: "GPU 0" }));
@@ -226,7 +223,6 @@ it("takes any XY pixel size and turns the fine fit on by default only for small 
   await user.clear(xy);
   await user.type(xy, "2");
   expect(fine).toBeChecked();
-  // Once chosen by hand, the fine fit no longer follows the pixel size.
   await user.click(fine);
   await user.clear(xy);
   await user.type(xy, "1.5");

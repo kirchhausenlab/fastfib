@@ -85,7 +85,6 @@
 }
 
 .boundsInputs {
-  /* Keep the inputs clear of the slider's end thumb. */
   margin-left: var(--space-3);
   display: grid;
   grid-template-columns: 84px auto 84px;
@@ -224,7 +223,6 @@
   width: 120px;
 }
 
-/* Sits beside the cval field, on the line of its input. */
 .noMaskCheck {
   min-height: var(--control-h);
 }

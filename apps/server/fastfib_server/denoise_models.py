@@ -1,11 +1,3 @@
-"""Denoise models: the bundled checkpoints, the run settings per 2D/3D, and checkpoint inspection.
-
-A model is described by its checkpoint's record (``fastfib/src/fastfib/models/record.py``): kind,
-2D/3D, network and sigma_max. Bundled models are named files; their names ("1 nm", "SE → BSE") are
-labels only. How a job runs (patches, batch sizes, steps, optimizer) comes from the template of the
-model's 2D/3D.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -21,8 +13,6 @@ DenoiseVariant = Literal["base", "deblur"]
 
 @dataclass(frozen=True)
 class DenoiseRunSpec:
-    """How a Denoise job runs for one dimensionality: its config template."""
-
     dimension: DenoiseDimension
     template_filename: str
 
@@ -46,18 +36,16 @@ _RUN_SPECS: dict[DenoiseDimension, DenoiseRunSpec] = {
 
 def get_denoise_run_spec(dimension: str) -> DenoiseRunSpec:
     try:
-        return _RUN_SPECS[dimension]  # type: ignore[index]
+        return _RUN_SPECS[dimension]
     except KeyError as exc:
         raise ValueError(f"Unsupported Denoise dimension: {dimension!r}.") from exc
 
 
 @dataclass(frozen=True)
 class BundledModel:
-    """A bundled model: a base and a deblur checkpoint under ``fastfib/models/<folder>/``."""
-
     id: str
     dimension: DenoiseDimension
-    name: str  # e.g. "1 nm"; a label, nothing reads meaning into it
+    name: str
     direction: Literal["se-bse", "bse-se"]
     folder: str
 
@@ -70,7 +58,6 @@ class BundledModel:
         return fastfib_root / "models" / self.folder / variant / "last.pt"
 
 
-# Every 2D/3D, name and direction, each under ``fastfib/models/<2d|3d>/<name>-<direction>/``.
 BUNDLED_MODELS: tuple[BundledModel, ...] = tuple(
     BundledModel(
         id=f"{dim}-{res}-{direction}",
@@ -93,10 +80,6 @@ def get_bundled_model(model_id: str) -> BundledModel:
 
 
 def inspect_denoise_checkpoint(checkpoint_path: Path) -> dict[str, Any]:
-    """The record of a checkpoint (kind, 2D/3D, sigma_max), checked against its weights.
-
-    Runs in the fastfib environment (see ``_main``); a checkpoint without a record is refused.
-    """
     import torch
     from fastfib.models.record import record_of
 

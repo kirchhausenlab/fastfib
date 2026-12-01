@@ -40,7 +40,6 @@ export default function TopNav({
               {item.label}
             </NavLink>
           ))}
-          {/* Not part of the usual workflow: set apart after a divider. */}
           <span className={styles.navDivider} aria-hidden="true" />
           <Tooltip
             placement="bottom"

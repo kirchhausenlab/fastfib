@@ -19,28 +19,20 @@ DESCRIPTION_MAX_LENGTH = 10_000
 LayerKind = Literal["image", "segmentation"]
 
 
-# The Kirchhausen lab's shared library. A machine that has this folder uses it by default; any other
-# machine uses the user's own folder. The Linux launcher applies the same rule.
 LAB_LIBRARY_ROOT = Path("/nfs/scratch2/shared/neuroglancer/datasets")
 
 
 def default_library_root() -> Path:
-    """The library used when ``FASTFIB_NEUROGLANCER_ROOT`` is unset: the lab's shared library where
-    that folder exists, otherwise ``~/FastFIB/neuroglancer``."""
     if LAB_LIBRARY_ROOT.is_dir():
         return LAB_LIBRARY_ROOT
     return Path.home() / "FastFIB" / "neuroglancer"
 
 
-# Layout of an export ``<name>/``: ``<name>.zarr/`` (a plain Zarr v3 group holding one OME-Zarr per
-# layer, ``<layer id>/``, and ``metadata/`` with the manifest and the layer covers) and, only when TIFFs
-# are included, ``<name>_tiff/<layer id>/``. Manifest paths are relative to the ``.zarr`` folder.
 METADATA_DIR = "metadata"
 RESERVED_LAYER_IDS = frozenset({METADATA_DIR})
 
 
 def zarr_root(export_dir: Path, name: str | None = None) -> Path:
-    """The ``.zarr`` folder of an export (``name`` when the folder is still a temporary one)."""
     return export_dir / f"{name or export_dir.name}.zarr"
 
 
@@ -57,7 +49,6 @@ def cover_relative_path(layer_id: str) -> str:
 
 
 def write_root_group(zarr_dir: Path) -> None:
-    """The ``.zarr`` folder's own ``zarr.json``: a plain group, so Zarr tools open it and list the layers."""
     zarr_dir.mkdir(parents=True, exist_ok=True)
     (zarr_dir / "zarr.json").write_text(
         json.dumps({"zarr_format": 3, "node_type": "group", "attributes": {}}, indent=2) + "\n", encoding="utf-8"
@@ -203,7 +194,6 @@ def make_base_manifest(
         "voxel_size_nm_xyz": voxel_size_nm_xyz,
         "shape_xyz": shape_xyz_dict(shape_zyx),
         "layers": layers,
-        # Labelled boxes with no data (see validation.BoxInput); the key is absent when there are none.
         **({"boxes": boxes} if boxes else {}),
         "conversion": conversion,
         "cover_images": [],

@@ -56,7 +56,6 @@ describe("Pretrain settings", () => {
     expect(toSettings({ ...form, baseSteps: "999" }, both)).toEqual({
       error: "Base steps must be a whole number of at least 1000.",
     });
-    // A stage that does not run is not checked.
     expect("settings" in toSettings({ ...form, deblurSteps: "" }, { ...both, deblur: false })).toBe(true);
     expect(toSettings({ ...form, deblurSteps: "4000" }, both)).toEqual({
       error: "The deblur sigma ramp must be shorter than the deblur training.",

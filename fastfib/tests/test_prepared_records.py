@@ -1,5 +1,3 @@
-"""The records of prepared data are JSON and come back exactly as written."""
-
 from __future__ import annotations
 
 import json

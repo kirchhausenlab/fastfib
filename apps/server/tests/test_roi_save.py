@@ -84,7 +84,6 @@ class RoiSavePlanTests(unittest.TestCase):
             plan = plans[0]
             self.assertEqual(len(plan.tiff_paths), 2)
             self.assertEqual(plan.canonical_shape2d, (8, 8))
-            # Planning makes no folder: the save does, once its checks have passed.
             self.assertFalse(plan.output_dir.exists())
             plan.output_dir.mkdir()
             record_dir = root / "save" / "fastfib" / "out"
@@ -102,7 +101,6 @@ class RoiSavePlanTests(unittest.TestCase):
                 workers_used=2,
                 elapsed_ms=123,
             )
-            # In the record, not among the output's slices.
             self.assertFalse((plan.output_dir / "roi.txt").exists())
             payload = json.loads((record_dir / "roi.txt").read_text(encoding="utf-8"))
             self.assertEqual(payload["save_to"], "out")
@@ -244,7 +242,6 @@ class RoiSaveExecutionTests(unittest.TestCase):
                     on_progress=broken_progress,
                     max_workers=1,
                 )
-            # The stop event means "stopped by its owner"; a failure does not set it.
             self.assertFalse(stop_event.is_set())
 
     def test_save_roi_fast_writes_outputs(self) -> None:
@@ -284,7 +281,6 @@ class RoiSaveExecutionTests(unittest.TestCase):
             self.assertEqual(len(out_files), 3)
             with tifffile.TiffFile(out_files[0]) as tif:
                 arr = tif.asarray()
-            # ROI 6x6 with padding 1 on each side.
             self.assertEqual(arr.shape, (8, 8))
             self.assertTrue(progress)
 
@@ -337,7 +333,6 @@ class RoiSaveExecutionTests(unittest.TestCase):
             self.assertEqual(arr.dtype, source.dtype)
             self.assertEqual(arr.shape, (4, 6))
             np.testing.assert_array_equal(arr[1:3, 1:5], expected)
-            # Padding is masked, and masked pixels take the 16-bit mask value whatever the cval.
             for edge in (arr[0, :], arr[-1, :], arr[:, 0], arr[:, -1]):
                 self.assertTrue(np.all(edge == 65535))
 
@@ -346,7 +341,6 @@ class RoiSaveExecutionTests(unittest.TestCase):
             root = Path(tmp)
             src = root / "src"
             src.mkdir()
-            # 16-bit data using only a small part of the range; 7 is the mask.
             source = np.array([[100, 7], [550, 1000]], dtype=np.uint16)
             _write_tiff(src / "000.tif", source)
             save_dir = root / "save"
@@ -454,12 +448,10 @@ class CopiedSliceTests(unittest.TestCase):
             copied = plan.output_dir / "000.tif"
             self.assertEqual(copied.read_bytes(), source_file.read_bytes())
             self.assertEqual(copied.stat().st_mtime, 1_000_000_000)
-            # Writable by the group under umask 002 (and by everyone under the server's --world-writable).
             self.assertEqual(copied.stat().st_mode & 0o777, 0o664)
 
 
 def _save(source: np.ndarray, **options) -> tuple[np.ndarray, roi_save.RoiSaveResult, roi_save.DatasetSavePlan]:
-    """Save one plane through the whole Preprocess path; returns the output, the result and the plan."""
     tmp = tempfile.mkdtemp()
     root = Path(tmp)
     src = root / "src"
@@ -495,7 +487,6 @@ def _save(source: np.ndarray, **options) -> tuple[np.ndarray, roi_save.RoiSaveRe
 class ConversionTests(unittest.TestCase):
     def test_exact_rows_of_the_mapping_table(self) -> None:
         cases = [
-            # dtype, bits, invert, input values, expected outputs
             (np.uint8, 8, False, [0, 100, 254, 255], [0, 100, 254, 254]),
             (np.uint8, 8, True, [0, 1, 100, 255], [254, 254, 155, 0]),
             (np.int8, 8, False, [-128, 0, 126, 127], [0, 128, 254, 254]),
@@ -520,7 +511,6 @@ class ConversionTests(unittest.TestCase):
         out, result, _ = _save(source, mask_cval=None)
         np.testing.assert_array_equal(out, [[0, 254], [254, 10]])
         self.assertEqual(result.conversions[0]["saturated_pixels_moved_down"], 2)
-        # With the cval at 0 and Invert LUT, the black mask becomes 255 and nothing saturates.
         out, result, _ = _save(source, mask_cval=0.0, invert_lut=True)
         np.testing.assert_array_equal(out, [[255, 0], [0, 245]])
         self.assertEqual(result.conversions[0]["saturated_pixels_moved_down"], 0)
@@ -605,7 +595,6 @@ class ConversionTests(unittest.TestCase):
         source = np.array([[255, 5], [6, 7]], dtype=np.uint8)
         _, _, plan = _save(source, mask_cval=255.0)
         saved, original = plan.output_dir / "000.tif", plan.tiff_paths[0]
-        # Nothing changes in this save, so the file is taken as it is, but as a separate file.
         self.assertEqual(saved.read_bytes(), original.read_bytes())
         self.assertNotEqual(os.stat(saved).st_ino, os.stat(original).st_ino)
         self.assertEqual(os.stat(original).st_nlink, 1)
@@ -665,7 +654,6 @@ class ConversionTests(unittest.TestCase):
             root = Path(tmp)
             src = root / "src"
             src.mkdir()
-            # The first plane is the largest: its shape alone would let an ROI run past the others.
             for index, shape in enumerate(((8, 8), (7, 8), (8, 7))):
                 _write_tiff(src / f"{index:03d}.tif", np.zeros(shape, dtype=np.uint8))
             (root / "save").mkdir()

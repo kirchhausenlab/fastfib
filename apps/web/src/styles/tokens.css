@@ -62,7 +62,6 @@
   --activity-w: 304px;
   --content-max: 1180px;
 
-  /* Bounding-box overlays of the Preprocess crop view and Z plot. */
   --bbox-per-plane: #d9a514;
   --bbox-union: #269565;
   --bbox-intersection: #c84b50;

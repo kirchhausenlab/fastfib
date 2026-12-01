@@ -62,7 +62,6 @@ export default function PretrainPage() {
   const [pickerOpenFor, setPickerOpenFor] = useState<PickerTarget | null>(null);
 
   const [dimension, setDimension] = useState<DenoiseDimension>("3d");
-  // The packaged recipe of each 2D/3D, loaded once each.
   const [defaults, setDefaults] = useState<Partial<Record<DenoiseDimension, PretrainSettings>>>({});
   const defaultsRef = useRef(defaults);
   defaultsRef.current = defaults;
@@ -70,7 +69,6 @@ export default function PretrainPage() {
   const [form, setForm] = useState<PretrainForm | null>(null);
   const [base, setBase] = useState(true);
   const [deblur, setDeblur] = useState(true);
-  // sigma_max per axis (Z, Y, X; Y, X in 2D); empty: there is no default.
   const [sigmaMax, setSigmaMax] = useState<string[]>(() => emptyAxes("3d"));
   const [baseCheckpoint, setBaseCheckpoint] = useState("");
   const [baseInfo, setBaseInfo] = useState<{
@@ -80,7 +78,6 @@ export default function PretrainPage() {
   }>({ loading: false, error: null, data: null });
   const gpus = useGpuInput();
   const [saveDirPickerOpen, setSaveDirPickerOpen] = useState(false);
-  // The model folder follows the dimension until the user edits it.
   const [modelName, setModelName] = useState<string | null>(null);
   const queue = useQueuedSubmit<StartPretrainPayload, PretrainConflict>(startPretrainJob, () => "Pretrain job queued.");
   const runBusy = queue.busy;
@@ -102,7 +99,6 @@ export default function PretrainPage() {
       : null,
   );
 
-  // The recipe of the chosen 2D/3D; changing the dimension puts its recipe in place.
   useEffect(() => {
     const loaded = defaultsRef.current[dimension];
     if (loaded) {
@@ -127,7 +123,6 @@ export default function PretrainPage() {
     return () => controller.abort();
   }, [dimension]);
 
-  // Deblur alone needs a base model: read what the chosen file is as soon as its path settles.
   useEffect(() => {
     const path = baseCheckpoint.trim();
     if (!deblurOnly || !path) {
@@ -166,7 +161,6 @@ export default function PretrainPage() {
               : null;
   const sigmaValue = parseAxes(sigmaMax, "deblur sigma_max");
   const settingsResult = form ? toSettings(form, { dimension, base, deblur }) : null;
-  // Why Run cannot start yet; shown when Run is clicked.
   const runBlockedReason = !form
     ? (defaultsError ?? "Loading the default settings…")
     : !base && !deblur
@@ -188,7 +182,6 @@ export default function PretrainPage() {
   const listOf = (kind: ListKind) => lists[kind].sets;
 
   const runValidation = async () => {
-    // Pretraining learns from the pair of detectors: every set needs both.
     for (const kind of ["training", "validation"] as const) {
       const sets = listOf(kind);
       const missing = sets.findIndex((set) => !set.primaryPath?.trim() || !set.secondaryPath?.trim());
@@ -277,7 +270,6 @@ export default function PretrainPage() {
         <NumberInput
           min={min}
           value={form ? form[key][idx] : ""}
-          // A 2D model works on single planes: its Z patch is 1 and its Z overlap 0.
           disabled={runBusy || !form || (dimension === "2d" && idx === 0)}
           onChange={(event) => {
             if (!form) return;
@@ -335,7 +327,6 @@ export default function PretrainPage() {
               onAdd={lists.validation.add}
             />
           </Section>
-          {/* One check for both lists, below them. */}
           <ActionBar align="center">
             <Button variant="primary" busy={validation.loading} onClick={() => void runValidation()}>
               Validate
@@ -383,7 +374,6 @@ export default function PretrainPage() {
                   label="Model dimensionality"
                   onChange={(next: DenoiseDimension) => {
                     setDimension(next);
-                    // 2D deblur models have not worked: Deblur starts off for 2D and on for 3D.
                     setDeblur(next === "3d");
                     setSigmaMax(emptyAxes(next));
                     setRunError(null);
@@ -462,7 +452,6 @@ export default function PretrainPage() {
                       baseInfo.error || (baseProblem && baseCheckpoint.trim() && !baseInfo.loading) ? "alert" : "status"
                     }
                   >
-                    {/* Without a path, the reason is shown next to Run only. */}
                     {baseCheckpoint.trim()
                       ? (baseProblem ??
                         (baseInfo.data ? `${baseInfo.data.dimension.toUpperCase()} · base model` : null))

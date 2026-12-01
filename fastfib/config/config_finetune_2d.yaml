@@ -1,6 +1,3 @@
-# Web Denoise template for 2D models: how fine-tuning and inference run. The network and
-# sigma_max come from the checkpoint (its record), not from here. Paths are filled in by the Denoise
-# page; set them for command-line use (??? marks a value that must be set).
 project: "fib_denoising"
 model_ndim: 2
 
@@ -111,7 +108,6 @@ inference:
     dataset_dir: "${exp_dir}/dataset/test"
     inference_dir: "${exp_dir}/inference/test/${inference.experiment_index}"
     load_ckpt: "${finetune.deblur.train_dir}/last.pt"
-    # Deblur strength per axis (0: no deblur); at most the sigma_max recorded in the checkpoint.
     sigma: [0, 0]
     quantiles: [0.01, 0.98]
     max_save_workers: 128

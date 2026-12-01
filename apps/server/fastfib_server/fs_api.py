@@ -48,7 +48,7 @@ def _parse_sort(value: str | None, default: SortKey) -> SortKey:
         return default
     v = value.strip().lower()
     if v in {"name", "mtime"}:
-        return v  # type: ignore[return-value]
+        return v
     raise HTTPException(status_code=400, detail=f"Invalid sort: {value!r}")
 
 
@@ -57,12 +57,11 @@ def _parse_order(value: str | None, default: SortOrder) -> SortOrder:
         return default
     v = value.strip().lower()
     if v in {"asc", "desc"}:
-        return v  # type: ignore[return-value]
+        return v
     raise HTTPException(status_code=400, detail=f"Invalid order: {value!r}")
 
 
 def _require_allowed_dir(requested: str) -> tuple[Path, Path]:
-    """The resolved folder ``requested`` and the filesystem root that holds it."""
     roots = fs_roots.configured_fs_roots().roots
     path = fs_roots.require_path(requested, roots, "dir", "Path")
     root = fs_roots.root_of(path, roots)
@@ -81,7 +80,6 @@ class _CacheKey:
 @dataclass(frozen=True)
 class _CacheValue:
     created_at: float
-    # For sort=name, mtimeMs may be None and computed only for the returned page slice.
     items: list[dict]
 
 
@@ -106,14 +104,12 @@ def _cache_get(key: _CacheKey) -> _CacheValue | None:
 def _cache_put(key: _CacheKey, value: _CacheValue) -> None:
     with _CACHE_LOCK:
         if len(_CACHE) >= _CACHE_MAX_KEYS:
-            # Simple eviction: drop the oldest entry.
             oldest_key = min(_CACHE.items(), key=lambda kv: kv[1].created_at)[0]
             _CACHE.pop(oldest_key, None)
         _CACHE[key] = value
 
 
 def _mtime_ms(path: str) -> int | None:
-    """Modification time of ``path`` (not following a symlink), or None when it cannot be read."""
     try:
         return int(os.stat(path, follow_symlinks=False).st_mtime * 1000)
     except OSError:
@@ -141,7 +137,6 @@ def _scan_children(
                 is_dir_no_follow = entry.is_dir(follow_symlinks=False)
                 is_dir_follow = False
                 if not is_dir_no_follow and is_symlink:
-                    # Only follow symlinks when they resolve to a directory and remain within the root.
                     is_dir_follow = entry.is_dir(follow_symlinks=True)
 
                 is_dir = is_dir_no_follow or is_dir_follow
@@ -176,7 +171,6 @@ def _scan_children(
     if sort == "name":
         items.sort(key=lambda i: (str(i["name"]).casefold(), str(i["name"])))
     else:
-        # Entries whose time cannot be read (mtimeMs null) come last.
         items.sort(key=lambda i: (i["mtimeMs"] is None, i["mtimeMs"] or 0, str(i["name"]).casefold(), str(i["name"])))
     return items
 
@@ -247,7 +241,6 @@ def fs_list(
     if sort_order == "asc":
         page_items = [dict(item) for item in items_sorted[start:end]]
     elif sort_key == "mtime":
-        # Keep entries whose mtime could not be read (mtimeMs None) last in descending order too.
         known_count = total
         while known_count > 0 and items_sorted[known_count - 1].get("mtimeMs") is None:
             known_count -= 1
@@ -261,12 +254,10 @@ def fs_list(
             none_start = max(start, known_count)
             page_items.extend(dict(item) for item in items_sorted[none_start:end])
     else:
-        # Avoid reversing the full list for large directories.
         start_desc = max(0, total - end)
         end_desc = total - start
         page_items = [dict(item) for item in reversed(items_sorted[start_desc:end_desc])]
 
-    # Avoid eager stat() calls when sorting by name; only compute mtime for returned items.
     if sort_key == "name":
         for item in page_items:
             if item.get("mtimeMs") is None:

@@ -1,12 +1,9 @@
-"""Row fields: dense per-row displacements from strip vectors, and the exact inverse sampler."""
-
 import numpy as np
 
 from scipy.ndimage import map_coordinates
 
 
 def dense_field(centers, vectors, height):
-    """Per-row field interpolated linearly between strip centers; raises ValueError if it folds."""
     centers = np.asarray(centers, float)
     vectors = np.asarray(vectors, float)
     field = np.column_stack([np.interp(np.arange(height), centers, vectors[:, k]) for k in range(2)])
@@ -16,11 +13,6 @@ def dense_field(centers, vectors, height):
 
 
 def sample_field(image, mask, field, y, x):
-    """Inverse sample: align contributing raw rows in X before mixing them in Y.
-
-    Source row r maps to output Y=r+field[r,0], X=x+field[r,1].
-    Mask is already eroded; it may additionally restrict samples to checking pixels.
-    """
     image = np.asarray(image)
     field = np.asarray(field, dtype=float)
     if image.ndim != 2 or np.shape(mask) != image.shape:

@@ -31,7 +31,6 @@ def _read_proc_stat(path: Path = Path("/proc/stat")) -> dict[str, CpuSample]:
         except ValueError:
             continue
 
-        # See `man proc` for the meaning/order of these counters.
         idle = values[3]
         iowait = values[4] if len(values) > 4 else 0
 
@@ -99,7 +98,6 @@ def get_nvidia_gpu_memory() -> dict:
             continue
         parts = [p.strip() for p in line.split(",")]
         try:
-            # The name may itself hold commas: index first, the two memory figures last.
             index, used_mib, total_mib = int(parts[0]), int(parts[-2]), int(parts[-1])
         except (IndexError, ValueError):
             unreadable.append(line)

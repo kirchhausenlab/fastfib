@@ -7,7 +7,6 @@ import styles from "./Workflow.module.css";
 
 export type DetectorRole = "primary" | "secondary";
 
-/** One set of paired detectors: a primary TIFF stack and an optional secondary stack. */
 export type DetectorSet = {
   id: string;
   primaryPath: string | null;
@@ -24,15 +23,10 @@ const DETECTOR_ROLES: Array<{ role: DetectorRole; title: string }> = [
   { role: "secondary", title: "Secondary detector (BSE / ESB, optional)" },
 ];
 
-/** Sets are numbered only when there is more than one. */
 export function detectorSetTitle(index: number, count: number): string {
   return count > 1 ? `Set of paired detectors ${index + 1}` : "Set of paired detectors";
 }
 
-/**
- * Detector-set input shared by Preprocess, Align and Denoise: one card per set with the
- * primary and secondary folders side by side, then Validate.
- */
 export function DetectorSetsInput({
   sets,
   explanations,
@@ -49,25 +43,16 @@ export function DetectorSetsInput({
   addLabel = "Add detector set",
 }: {
   sets: DetectorSet[];
-  /** Tooltip of each folder field. */
   explanations: Record<DetectorRole, string>;
   onChoose: (setId: string, role: DetectorRole) => void;
-  /** Empty both folders of a set. */
   onClear: (setId: string) => void;
-  /** Remove a set; offered while there is more than one. */
   onRemove?: (setId: string) => void;
-  /** Add a set; without it the page takes exactly one. */
   onAdd?: () => void;
-  /** Extra controls placed before Validate. */
   options?: ReactNode;
   validating?: boolean;
-  /** Validate the sets; without it the list has no Validate button (the page validates several lists at once). */
   onValidate?: () => void;
-  /** Every set needs its secondary detector (Pretrain). */
   secondaryRequired?: boolean;
-  /** Title of a set, by index and count. */
   setTitle?: (index: number, count: number) => string;
-  /** Sets are removable down to this many (0: the list may be empty). */
   minSets?: number;
   addLabel?: string;
 }) {

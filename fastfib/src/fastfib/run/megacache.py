@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-from pathlib import Path
 import hashlib
 import json
 import shutil
 from collections.abc import Mapping
+from pathlib import Path
 
 import torch
-from omegaconf import OmegaConf, SCMode
+from omegaconf import OmegaConf
 
 from fastfib.logging.logging import logger_info
+from fastfib.utils.config import to_plain_dict
 
 _MODEL_SIGNATURE_FILE = "model_signature.json"
 
@@ -36,21 +37,11 @@ def _get_model_code_hashes(models_dir: Path) -> dict:
     if not models_dir.exists():
         return {}
     files = sorted(path for path in models_dir.rglob("*.py") if path.is_file())
-    hashes = {}
-    for path in files:
-        rel = str(path.relative_to(models_dir))
-        hashes[rel] = _hash_file(path)
-    return hashes
+    return {str(path.relative_to(models_dir)): _hash_file(path) for path in files}
 
 
 def _plain_config_value(value):
-    if OmegaConf.is_config(value):
-        return OmegaConf.to_container(
-            value,
-            resolve=True,
-            structured_config_mode=SCMode.DICT,
-        )
-    return value
+    return to_plain_dict(value) if OmegaConf.is_config(value) else value
 
 
 def _section_to_dict(section) -> dict:
@@ -59,22 +50,21 @@ def _section_to_dict(section) -> dict:
     if isinstance(section, Mapping):
         return dict(section)
     if OmegaConf.is_config(section):
-        converted = OmegaConf.to_container(
-            section,
-            resolve=True,
-            structured_config_mode=SCMode.DICT,
-        )
+        converted = to_plain_dict(section)
         return converted if isinstance(converted, dict) else {}
     if hasattr(section, "__dict__"):
         return dict(vars(section))
     return {}
 
 
+def _cuda_device_info(device) -> tuple[tuple[int, int] | None, str | None]:
+    try:
+        return torch.cuda.get_device_capability(device), torch.cuda.get_device_name(device)
+    except Exception:
+        return None, None
+
+
 def resolve_compile_components(section) -> dict[str, bool]:
-    """
-    Return the model components whose torch.compile state controls MegaCache (``compile`` is a
-    validated boolean).
-    """
     section_dict = _section_to_dict(section)
     if "compile" not in section_dict:
         return {}
@@ -86,7 +76,6 @@ def _select_config(cfg, path: str, default=None):
 
 
 def _deblur_model_cache_config(cfg, *, section_path: str = "train_deblur") -> dict:
-    # sigma_max is a train_deblur setting; a fine-tune stage takes it from its checkpoint's record.
     fields = ("sigma_max", "fourier_blur_pad_sigma") if section_path == "train_deblur" else ("fourier_blur_pad_sigma",)
     config = {}
     for field in fields:
@@ -154,8 +143,6 @@ def compute_model_signature(
     )
 
     payload = {
-        # What the compiled model is built from: its network and, for a deblur model, its sigma_max
-        # (from the checkpoint records; configs need not have a model section).
         "model": _plain_config_value(model),
         "cache_config": cache_config,
         "model_code_hashes": _get_model_code_hashes(models_dir),
@@ -171,12 +158,7 @@ def compute_model_signature(
 
     if torch.cuda.is_available():
         payload["device_type"] = "cuda"
-        try:
-            payload["device_capability"] = torch.cuda.get_device_capability(device)
-            payload["device_name"] = torch.cuda.get_device_name(device)
-        except Exception:
-            payload["device_capability"] = None
-            payload["device_name"] = None
+        payload["device_capability"], payload["device_name"] = _cuda_device_info(device)
 
     signature = _hash_bytes(_json_dumps(payload).encode("utf-8"))
     return signature, payload
@@ -192,14 +174,6 @@ def prepare_model_cache_dir(
     payload: dict,
     mode: str | None = None,
 ) -> str:
-    """
-    Ensure cache_dir matches the current model signature.
-    When mode is provided, the signature/reset scope is cache_dir/mode.
-    Returns one of: "matched", "created", "reset".
-
-    A cache folder is reset only when it carries a signature file, which only this function writes.
-    A folder that holds something else is not a cache: it is left alone and the run stops.
-    """
     cache_dir = Path(cache_dir)
     target_dir = cache_dir if mode is None else cache_dir / mode
     signature_path = target_dir / _MODEL_SIGNATURE_FILE
@@ -244,12 +218,7 @@ def compute_shape_signature(input_tensor: torch.Tensor, mixed_precision: bool):
     }
 
     if input_tensor.device.type == "cuda":
-        try:
-            payload["device_capability"] = torch.cuda.get_device_capability(input_tensor.device)
-            payload["device_name"] = torch.cuda.get_device_name(input_tensor.device)
-        except Exception:
-            payload["device_capability"] = None
-            payload["device_name"] = None
+        payload["device_capability"], payload["device_name"] = _cuda_device_info(input_tensor.device)
 
     signature = _hash_bytes(_json_dumps(payload).encode("utf-8"))
     return signature, payload
@@ -260,11 +229,6 @@ def megacache_shape_path(cache_dir: Path, mode: str, shape_signature: str) -> Pa
 
 
 def megacache_try_load(path: Path) -> bool:
-    """
-    Try to load a previously saved compiler cache blob.
-    Returns True if loaded; on any error, logs it and returns False: the cache is optional and the
-    model is then compiled again.
-    """
     path = Path(path)
     if not path.exists():
         return False
@@ -278,10 +242,6 @@ def megacache_try_load(path: Path) -> bool:
 
 
 def megacache_try_save(path: Path):
-    """
-    Save compiler cache artifacts after a compiled forward pass.
-    Returns written blob size in bytes, otherwise None (logged; the cache is optional).
-    """
     path = Path(path)
     try:
         result = torch.compiler.save_cache_artifacts()
@@ -297,117 +257,92 @@ def megacache_try_save(path: Path):
         return None
 
 
-def initialize_task_megacache(
-    owner,
-    *,
-    cfg,
-    section,
-    run_dir: Path | str,
-    mode: str,
-    model: dict,
-    models_dir: Path | None = None,
-) -> None:
-    """``model`` is what the task builds its compiled model from: ``{"network": ...}``, with
-    ``"sigma_max"`` for a deblur model."""
-    section_dict = _section_to_dict(section)
-    compiled_components = resolve_compile_components(section)
-    compile_enabled = any(compiled_components.values())
-    megacache_enabled = bool(section_dict["enable_megacache"])
-    owner.megacache_compile_components = compiled_components
-    owner.megacache_enabled = compile_enabled and megacache_enabled
-    owner.megacache_mode = mode
-    owner.megacache_loaded = False
-    owner.megacache_should_save = False
-    owner.saved_megacache = False
-    owner.megacache_shape_signature = None
-    owner._megacache_checked = False
-
-    if not owner.megacache_enabled:
-        return
-
-    default_cache_dir = Path(run_dir).parent / "megacache"
-    owner.megacache_dir = Path(section_dict.get("megacache_dir", str(default_cache_dir)))
-    signature, payload = compute_model_signature(
+class TaskMegaCache:
+    def __init__(
+        self,
+        *,
         cfg,
-        owner.device,
-        _default_models_dir() if models_dir is None else Path(models_dir),
-        model=model,
-        compiled_components=compiled_components,
-        mode=mode,
-    )
-    owner.megacache_model_signature = signature
+        section,
+        run_dir: Path | str,
+        mode: str,
+        model: dict,
+        device,
+        rank: int,
+        world_size: int,
+        log,
+        models_dir: Path | None = None,
+    ) -> None:
+        section_dict = _section_to_dict(section)
+        self.compile_components = resolve_compile_components(section)
+        compile_enabled = any(self.compile_components.values())
+        self.enabled = compile_enabled and bool(section_dict["enable_megacache"])
+        self.mode = mode
+        self.rank = rank
+        self.log = log
+        self.loaded = False
+        self.should_save = False
+        self.saved = False
+        self.shape_signature: str | None = None
+        self._checked = False
+        self.cache_dir: Path | None = None
+        self.model_signature: str | None = None
 
-    if owner.rank == 0:
-        status = prepare_model_cache_dir(
-            owner.megacache_dir,
-            signature,
-            payload,
-            mode=owner.megacache_mode,
+        if not self.enabled:
+            return
+
+        default_cache_dir = Path(run_dir).parent / "megacache"
+        self.cache_dir = Path(section_dict.get("megacache_dir", str(default_cache_dir)))
+        signature, payload = compute_model_signature(
+            cfg,
+            device,
+            _default_models_dir() if models_dir is None else Path(models_dir),
+            model=model,
+            compiled_components=self.compile_components,
+            mode=mode,
         )
-        if status == "matched":
-            owner.log("Mega-Cache model signature matched.")
-        elif status == "reset":
-            owner.log("Mega-Cache model mismatch; cache directory reset.")
-        else:
-            owner.log("Mega-Cache initialized new cache directory.")
+        self.model_signature = signature
 
-    from fastfib.ddp.utils import sync_nodes
-
-    sync_nodes(owner.world_size, owner.device)
-
-
-def maybe_load_task_megacache(
-    owner,
-    input_tensor: torch.Tensor,
-    *,
-    mixed_precision: bool,
-) -> None:
-    if not owner.megacache_enabled:
-        return
-    if getattr(owner, "_megacache_checked", False):
-        return
-
-    owner._megacache_checked = True
-    shape_signature, _shape_payload = compute_shape_signature(
-        input_tensor,
-        mixed_precision=mixed_precision,
-    )
-    owner.megacache_shape_signature = shape_signature
-
-    cache_path = megacache_shape_path(
-        owner.megacache_dir,
-        owner.megacache_mode,
-        shape_signature,
-    )
-    if cache_path.exists():
-        owner.megacache_loaded = megacache_try_load(cache_path)
-        owner.megacache_should_save = not owner.megacache_loaded
-    else:
-        owner.megacache_loaded = False
-        owner.megacache_should_save = True
-
-    if owner.rank == 0:
-        if owner.megacache_loaded:
-            owner.log("Mega-Cache loaded for current input shape.")
-        elif owner.megacache_should_save:
-            if cache_path.exists():
-                owner.log("Mega-Cache load failed for current input shape; will recompile and overwrite.")
+        if rank == 0:
+            status = prepare_model_cache_dir(self.cache_dir, signature, payload, mode=self.mode)
+            if status == "matched":
+                log("Mega-Cache model signature matched.")
+            elif status == "reset":
+                log("Mega-Cache model mismatch; cache directory reset.")
             else:
-                owner.log("Mega-Cache miss for current input shape; will save new cache.")
+                log("Mega-Cache initialized new cache directory.")
 
+        from fastfib.ddp.utils import sync_nodes
 
-def save_task_megacache(owner) -> None:
-    if not owner.megacache_enabled or owner.saved_megacache or not owner.megacache_should_save or owner.rank != 0:
-        return
-    if owner.megacache_shape_signature is None:
-        return
+        sync_nodes(world_size, device)
 
-    cache_path = megacache_shape_path(
-        owner.megacache_dir,
-        owner.megacache_mode,
-        owner.megacache_shape_signature,
-    )
-    size = megacache_try_save(cache_path)
-    if size is not None:
-        owner.log(f"Mega-Cache saved ({size} bytes).")
-        owner.saved_megacache = True
+    def maybe_load(self, input_tensor: torch.Tensor, *, mixed_precision: bool) -> None:
+        if not self.enabled or self._checked:
+            return
+        self._checked = True
+        shape_signature, _shape_payload = compute_shape_signature(input_tensor, mixed_precision=mixed_precision)
+        self.shape_signature = shape_signature
+        cache_path = megacache_shape_path(self.cache_dir, self.mode, shape_signature)
+        if cache_path.exists():
+            self.loaded = megacache_try_load(cache_path)
+            self.should_save = not self.loaded
+        else:
+            self.loaded = False
+            self.should_save = True
+
+        if self.rank == 0:
+            if self.loaded:
+                self.log("Mega-Cache loaded for current input shape.")
+            elif self.should_save:
+                if cache_path.exists():
+                    self.log("Mega-Cache load failed for current input shape; will recompile and overwrite.")
+                else:
+                    self.log("Mega-Cache miss for current input shape; will save new cache.")
+
+    def save(self) -> None:
+        if not self.enabled or self.saved or not self.should_save or self.rank != 0 or self.shape_signature is None:
+            return
+        cache_path = megacache_shape_path(self.cache_dir, self.mode, self.shape_signature)
+        size = megacache_try_save(cache_path)
+        if size is not None:
+            self.log(f"Mega-Cache saved ({size} bytes).")
+            self.saved = True

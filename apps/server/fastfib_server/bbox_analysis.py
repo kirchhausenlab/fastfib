@@ -68,7 +68,6 @@ def _bbox_for_full_page(
     cval: MaskCval,
     canonical: tuple[int, int] | None,
 ) -> tuple[int, int, int, int] | None:
-    """Find a bbox while keeping only one decoded strip/tile in memory."""
     if len(page.shape) != 2:
         raise ValueError(f"Expected 2D TIFF, got shape={page.shape}.")
 
@@ -223,7 +222,6 @@ def analyze_tiff_stack(
     if chunk is None:
         chunk = max(1, min(64, int(math.ceil(len(paths) / (worker_count * 6)))))
 
-    # Import here to keep module import lightweight for non-analysis paths.
     import multiprocessing as mp
 
     ctx = mp.get_context("spawn")

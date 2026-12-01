@@ -61,13 +61,6 @@ def _owned_muon_param_ids(
 def prepare_optimizer_state_for_save(
     optimizer: torch.optim.Optimizer | None,
 ) -> tuple[dict | None, dict[str, Any], bool]:
-    """
-    Return a complete CPU optimizer state, checkpoint metadata, and writer flag.
-
-    Distributed Muon state is sharded by parameter ownership at runtime, so all
-    ranks must call this function. Rank zero receives and validates every owner
-    shard; other ranks return after participating in the collectives.
-    """
 
     rank, world_size = _rank_and_world_size()
     is_writer = rank == 0
@@ -143,7 +136,6 @@ def load_optimizer_state(
     *,
     state_format: str | None,
 ) -> None:
-    """Validate and load a complete optimizer state for the current rank."""
 
     if state_format != OPTIMIZER_STATE_FORMAT:
         raise ValueError(f"Unsupported optimizer state format {state_format!r}; expected {OPTIMIZER_STATE_FORMAT!r}.")

@@ -17,15 +17,12 @@ export default function JobActivityItem({
   onResume,
 }: {
   job: JobSummary;
-  /** The server's clock when it listed the job: its timestamps are the server's, not this browser's. */
   nowMs: number;
   queuePosition: number | null;
   onStop: () => Promise<void>;
   onRemove: () => Promise<void>;
-  /** Continue a stopped or failed Pretrain job. */
   onResume?: () => Promise<void>;
 }) {
-  // The action under way (Stop, Remove, Close or Resume) and why the last one failed.
   const [action, setAction] = useState<{ busy: "stop" | "remove" | "resume" | null; error: string | null }>({
     busy: null,
     error: null,
@@ -40,7 +37,6 @@ export default function JobActivityItem({
       setAction({ busy: null, error: error instanceof Error ? error.message : "Unknown error" });
     }
   };
-  // Staged jobs (align, denoise) report a weighted fraction and their own remaining-time estimates.
   const staged = isStagedJob(job) && typeof job.fraction === "number" ? job : null;
   const pctValue = staged
     ? Math.floor((staged.fraction ?? 0) * 100)

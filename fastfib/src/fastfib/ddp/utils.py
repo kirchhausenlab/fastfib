@@ -1,9 +1,10 @@
+import datetime
 import os
+import random
+
+import numpy as np
 import torch
 import torch.distributed as dist
-import numpy as np
-import random
-import datetime
 
 
 def sync_nodes(world_size, device):
@@ -12,20 +13,15 @@ def sync_nodes(world_size, device):
             dist.barrier(device_ids=[device])
         else:
             dist.barrier()
-    else:
-        pass
 
 
 def cleanup(world_size):
     if world_size > 1 and dist.is_available() and dist.is_initialized():
         dist.destroy_process_group()
-    else:
-        pass
 
 
 def get_world_size():
-    world_size = os.environ.get("WORLD_SIZE", default=1)
-    return int(world_size)
+    return int(os.environ.get("WORLD_SIZE", default=1))
 
 
 def set_global_seed(seed, rank):
@@ -75,14 +71,11 @@ def set_DDP():
 
 
 def dict_gather(input_dict, world_size):
-    gathered_dict = {}
     if world_size > 1:
+        gathered_dict = {}
         for k, v in input_dict.items():
             gather_list = [torch.empty_like(v) for _ in range(world_size)]
             dist.all_gather(gather_list, v)
             gathered_dict[k] = torch.tensor([tensor.item() for tensor in gather_list])
-    else:
-        gathered_dict = {
-            k: torch.tensor([v.item()]) for k, v in input_dict.items()
-        }  # Single process returns a list with one element.
-    return gathered_dict
+        return gathered_dict
+    return {k: torch.tensor([v.item()]) for k, v in input_dict.items()}

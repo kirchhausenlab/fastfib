@@ -7,14 +7,12 @@ import { resumePretrainJob } from "../api/pretrain";
 
 type JobsContextValue = {
   jobs: JobSummary[];
-  /** The server's clock at the last listing; job times are measured against it. */
   nowMs: number;
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
   stopJob: (jobId: string) => Promise<void>;
   removeJob: (jobId: string) => Promise<void>;
-  /** Continue a stopped or failed Pretrain job. */
   resumeJob: (jobId: string) => Promise<void>;
   clearFinished: () => Promise<void>;
 };
@@ -34,7 +32,6 @@ export default function JobsProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  // Whether the last listing had running or queued jobs: polling goes on while it did, through failures.
   const hasActiveRef = useRef(false);
   const refreshRef = useRef<() => Promise<void>>(async () => undefined);
 
@@ -53,7 +50,6 @@ export default function JobsProvider({ children }: { children: ReactNode }) {
       hasActiveRef.current = data.jobs.some((job) => job.status === "running" || job.status === "queued");
     } catch (err) {
       if (controller.signal.aborted) return;
-      // The error stays shown until a listing succeeds.
       setError(err instanceof Error ? err.message : "Unknown error");
     } finally {
       if (!controller.signal.aborted) {

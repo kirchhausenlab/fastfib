@@ -1,10 +1,3 @@
-"""Row field of the middle slice from the strip surfaces against both neighbours, fitted jointly.
-
-The two neighbours' surfaces are averaged (the next one moved by the outer shift); the rigid shift
-is the optimum of their sum on a cubic spline, and the row field the smooth path through the
-strips found by ``smooth_stable.solve``.
-"""
-
 import numpy as np
 
 
@@ -19,15 +12,10 @@ from .smooth_stable import solve
 from .field import dense_field
 
 
-BEND = 0.03  # cost of the row field bending (see smooth_stable.solve)
+BEND = 0.03
 
 
 def fit_joint(left, right, outer, field=True, screening=False):
-    """Fit one detector-shared row field from two cached full score grids.
-
-    Returns (rigid shift tiled per row, row field or None, optimizer record or None): without
-    ``field`` only the rigid shift is fitted; the field is None when its optimizer fails.
-    """
     outer = np.asarray(outer, dtype=float)
     if outer.shape != (2,) or not np.isfinite(outer).all():
         raise ValueError("Finite outer-neighbor YX movement required")

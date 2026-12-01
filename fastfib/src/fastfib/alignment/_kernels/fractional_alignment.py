@@ -1,17 +1,9 @@
-"""Sub-pixel position of a score or cost optimum: a quadratic fitted to its 3x3 neighbourhood."""
-
 import numpy as np
 
 from scipy.ndimage import map_coordinates
 
 
 def refine_minimum(cost, position):
-    """Fit a minimum in score-grid coordinates, not applied-shift coordinates.
-
-    A quadratic is fitted to the 3x3 neighbourhood of ``position`` (YX index into ``cost``). Returns
-    (fitted YX position, record); the position stays ``position`` when the fit is not a strict,
-    well-conditioned minimum within one grid step.
-    """
     cost = np.asarray(cost, dtype=np.float64)
     center = np.asarray(position, dtype=int)
     record = dict(method="3x3", accepted=False, offset_yx=[0.0, 0.0])
@@ -45,7 +37,6 @@ def refine_minimum(cost, position):
 
 
 def sample_surfaces(surfaces, position):
-    """Every surface of ``surfaces`` [n, y, x] bilinearly sampled at one fractional YX position."""
     return map_coordinates(
         surfaces,
         [

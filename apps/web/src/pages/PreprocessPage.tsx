@@ -43,7 +43,6 @@ import type { OutputBits } from "./preprocess/dataTypes";
 import { cx } from "../lib/cx";
 import styles from "./preprocess/Preprocess.module.css";
 
-/** Default quantiles of the intensity window (the server's defaults). */
 const DEFAULT_LOWER_QUANTILE = "0.0001";
 const DEFAULT_UPPER_QUANTILE = "0.9999";
 
@@ -209,7 +208,6 @@ export default function PreprocessPage() {
   const [outputBits, setOutputBits] = useState<OutputBits>(8);
   const [lowerQuantileInput, setLowerQuantileInput] = useState(DEFAULT_LOWER_QUANTILE);
   const [upperQuantileInput, setUpperQuantileInput] = useState(DEFAULT_UPPER_QUANTILE);
-  // Off by default: planes are saved at their own pixel size unless the user asks for a resize.
   const [interpolate, setInterpolate] = useState(false);
   const [interpolateXInput, setInterpolateXInput] = useState("2.0");
   const [interpolateYInput, setInterpolateYInput] = useState("2.0");
@@ -228,7 +226,6 @@ export default function PreprocessPage() {
     data: U8GrayImage | null;
   }>({ loading: false, error: null, data: null });
   const [bboxAnalysis, setBboxAnalysis] = useState<BboxAnalysisState>(EMPTY_BBOX_ANALYSIS);
-  // Stopping an analysis that is no longer shown failed: the server may still be running it.
   const [bboxCancelError, setBboxCancelError] = useState<string | null>(null);
 
   const {
@@ -239,11 +236,9 @@ export default function PreprocessPage() {
   } = useValidation<ValidateDatasetsResponse>();
 
   const validationPassed = Boolean(validation.data?.valid);
-  // Validation requires one type across the folders.
   const inputDtype = validation.data?.datasets[0]?.dtype ?? null;
   const maskCval = parseMaskCval(maskCvalInput, noMask, inputDtype);
   const usesWindow = needsWindow(inputDtype, outputBits);
-  // Outputs go next to the inputs unless a save directory is chosen for this validated set.
   const { saveDir: effectiveSaveDir, setSaveDir } = useSaveDirectory(
     validation.data,
     validation.data?.valid ? validation.data.datasets.map(resolvedPath) : null,
@@ -553,7 +548,6 @@ export default function PreprocessPage() {
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof HttpError && error.status === 404) {
-          // The server no longer has this analysis (it was restarted): asking again cannot bring it back.
           gone = true;
           setBboxAnalysis((prev) => ({
             ...prev,
@@ -562,7 +556,6 @@ export default function PreprocessPage() {
           }));
           return;
         }
-        // Anything else (a network hiccup) is shown and asked again.
         const message = error instanceof Error ? error.message : "Unknown error";
         setBboxAnalysis((prev) => ({ ...prev, error: message }));
       } finally {
@@ -631,7 +624,6 @@ export default function PreprocessPage() {
       setSaveRoiError("Padding must be a whole number of voxels, 0 or more.");
       return null;
     }
-    // The window quantiles are shown, and used, only when a window stretches the data.
     const lowerText = (usesWindow ? lowerQuantileInput : DEFAULT_LOWER_QUANTILE).trim();
     const upperText = (usesWindow ? upperQuantileInput : DEFAULT_UPPER_QUANTILE).trim();
     const lowerQuantile = lowerText === "" ? Number.NaN : Number(lowerText);
@@ -697,7 +689,6 @@ export default function PreprocessPage() {
       (data) => {
         if (data.valid) {
           const dtype = data.datasets[0]?.dtype ?? null;
-          // The first pixel suggests the cval when it is 0 or the type's maximum; it no longer sets Invert LUT.
           setMaskCvalInput(prefilledMaskCval(data.datasets[0]?.firstPixelValue, dtype));
           setNoMask(false);
           setOutputBits(defaultOutputBits(dtype));

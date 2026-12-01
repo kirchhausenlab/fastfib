@@ -1,5 +1,6 @@
-import torch
 import math
+
+import torch
 
 from fastfib.ddp.utils import get_world_size
 from fastfib.optim.muon import Muon
@@ -15,41 +16,30 @@ def _model_is_cuda(model) -> bool:
 
 
 def get_optimizer(model, train_section):
-    """The optimizer of a validated training section (``optim.optim`` is "adamw" or "muon")."""
     lr = get_eff_lr(train_section)
     optim_cfg = train_section.optim
     optim_name = optim_cfg.optim
 
     if optim_name == "adamw":
-        fused_adamw = optim_cfg.fused_adamw
-        capturable = optim_cfg.capturable
-        if fused_adamw:
+        adamw_kwargs = dict(
+            lr=lr,
+            betas=optim_cfg.betas,
+            eps=optim_cfg.epsilon,
+            weight_decay=optim_cfg.weight_decay,
+            capturable=optim_cfg.capturable,
+        )
+        if optim_cfg.fused_adamw:
             if not _model_is_cuda(model):
                 raise RuntimeError("optim.fused_adamw=true requires model parameters on CUDA.")
             try:
-                return torch.optim.AdamW(
-                    model.parameters(),
-                    lr,
-                    betas=optim_cfg.betas,
-                    eps=optim_cfg.epsilon,
-                    weight_decay=optim_cfg.weight_decay,
-                    fused=True,
-                    capturable=capturable,
-                )
+                return torch.optim.AdamW(model.parameters(), fused=True, **adamw_kwargs)
             except Exception as exc:
                 raise RuntimeError(
                     "Failed to initialize fused AdamW with optim.fused_adamw=true. "
                     "Your PyTorch/CUDA build may not support fused AdamW on this device."
                 ) from exc
-        return torch.optim.AdamW(
-            model.parameters(),
-            lr,
-            betas=optim_cfg.betas,
-            eps=optim_cfg.epsilon,
-            weight_decay=optim_cfg.weight_decay,
-            capturable=capturable,
-        )
-    elif optim_name == "muon":
+        return torch.optim.AdamW(model.parameters(), **adamw_kwargs)
+    if optim_name == "muon":
         muon_lr_ratio = float(optim_cfg.muon_lr_ratio)
         muon_wd_ratio = float(optim_cfg.muon_weight_decay_ratio)
         return Muon(
@@ -63,8 +53,7 @@ def get_optimizer(model, train_section):
             muon_momentum=float(optim_cfg.muon_momentum),
             scheduler_base_lr=lr,
         )
-    else:
-        raise NotImplementedError(f"Optimizer {optim_cfg.optim} not supported.")
+    raise NotImplementedError(f"Optimizer {optim_cfg.optim} not supported.")
 
 
 def get_lr(optimizer):
@@ -76,10 +65,7 @@ def get_lr(optimizer):
         if "lr" not in param_group:
             continue
 
-        label = param_group.get("name")
-        if not label:
-            label = f"group_{idx}"
-
+        label = param_group.get("name") or f"group_{idx}"
         key = label
         suffix = 1
         while key in lrs:
@@ -99,7 +85,6 @@ def adjust_learning_rate(optimizer, step, train_section):
     lr = get_eff_lr(train_section)
     min_lr = float(train_section.optim.min_lr)
 
-    """Decay the learning rate with half-cycle cosine after warmup"""
     if step < warmup_steps:
         lr = lr * step / warmup_steps
     else:

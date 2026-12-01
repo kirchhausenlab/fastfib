@@ -1,15 +1,8 @@
-"""Method constants a run may override, at the caller's own risk.
-
-The defaults are the values the method was validated with (see docs/methods/paired-alignment.md).
-Overrides are recorded in ``run.json`` and applied in the main process and in every worker.
-"""
-
 from __future__ import annotations
 
 import contextlib
 import importlib
 
-# name: (module, attribute, kind, description); kind is "int", "float" or "ints" (a list of ints).
 CONSTANTS = {
     "acceptance_reduction": (
         "deformation",
@@ -157,7 +150,6 @@ def _module(name):
 
 
 def defaults():
-    """The current value of every constant, by name (lists for "ints")."""
     out = {}
     for name, (module, attribute, kind, _) in CONSTANTS.items():
         value = getattr(_module(module), attribute)
@@ -166,7 +158,6 @@ def defaults():
 
 
 def checked(overrides):
-    """Every constant with ``overrides`` applied, validated; raises ValueError for unknown or invalid values."""
     values = defaults()
     for name, value in (overrides or {}).items():
         if name not in CONSTANTS:
@@ -194,7 +185,6 @@ def checked(overrides):
 
 
 def apply(values):
-    """Set the module constants to ``values`` (as ``checked`` returns them)."""
     for name, value in values.items():
         module, attribute, kind, _ = CONSTANTS[name]
         setattr(_module(module), attribute, tuple(value) if kind == "ints" else value)
@@ -202,7 +192,6 @@ def apply(values):
 
 @contextlib.contextmanager
 def applied(values):
-    """Apply ``values`` for the duration of the block, then restore the previous constants."""
     previous = defaults()
     apply(values)
     try:

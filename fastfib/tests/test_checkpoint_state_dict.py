@@ -37,7 +37,6 @@ _NETWORK = {
     "kernel_size": 3,
     "condition_on_input_stats": True,
 }
-# The weights below are toy modules; the records only say what a real checkpoint would be.
 _BASE_RECORD = make_record("base", 2, _NETWORK)
 _DEBLUR_RECORD = make_record("deblur", 2, _NETWORK, [2.0, 2.0])
 
@@ -47,7 +46,7 @@ class _DDPWrapper(nn.Module):
         super().__init__()
         self.module = module
 
-    def forward(self, *args, **kwargs):  # pragma: no cover
+    def forward(self, *args, **kwargs):
         return self.module(*args, **kwargs)
 
 
@@ -56,7 +55,7 @@ class _CompileWrapper(nn.Module):
         super().__init__()
         self._orig_mod = module
 
-    def forward(self, *args, **kwargs):  # pragma: no cover
+    def forward(self, *args, **kwargs):
         return self._orig_mod(*args, **kwargs)
 
 
@@ -117,7 +116,6 @@ class CheckpointStateDictTests(unittest.TestCase):
                     self.assert_state_dict_equal(_clone_state_dict(target), expected)
 
     def test_load_ckpt_refuses_wrapper_prefixed_keys(self) -> None:
-        # Checkpoints hold the plain model's keys (saving unwraps DDP and torch.compile); nothing else loads.
         base = _build_model(seed=99)
         with tempfile.TemporaryDirectory() as tmpdir:
             for prefix in ("module.", "_orig_mod.", "module._orig_mod."):
@@ -158,7 +156,6 @@ class CheckpointStateDictTests(unittest.TestCase):
             self.assertEqual(step, 5)
             self.assert_state_dict_equal(_clone_state_dict(target), expected)
 
-            # A self-contained deblur checkpoint carries its base: fine-tuning can start from it.
             target = _build_model(seed=456)
             step = load_base_weights_only_ckpt(deblur_path, target)
             self.assertEqual(step, 10)
@@ -178,7 +175,6 @@ class CheckpointStateDictTests(unittest.TestCase):
             )
             self.assertEqual(torch.load(base_path, weights_only=True)[RECORD_KEY], _BASE_RECORD)
             self.assertEqual(torch.load(deblur_path, weights_only=True)[RECORD_KEY], _DEBLUR_RECORD)
-            # A record of the other kind is refused.
             with self.assertRaisesRegex(ValueError, "base record"):
                 save_ckpt(base_path, _build_model(seed=1), step=0, record=_DEBLUR_RECORD)
             with self.assertRaisesRegex(ValueError, "deblur record"):
@@ -281,7 +277,7 @@ class SetupRunResumeTests(unittest.TestCase):
             train_dir.mkdir()
             cfg = OmegaConf.create({"train": {"load_ckpt": ""}})
 
-            with patch("fastfib.utils.utils.prompt", side_effect=[False, True]):
+            with patch("fastfib.utils.run_setup.prompt", side_effect=[False, True]):
                 new_run = setup_run(
                     train_dir,
                     cfg=cfg,
@@ -299,7 +295,7 @@ class SetupRunResumeTests(unittest.TestCase):
             explicit_ckpt = str(train_dir / "manual.pt")
             cfg = OmegaConf.create({"train": {"load_ckpt": explicit_ckpt}})
 
-            with patch("fastfib.utils.utils.prompt", side_effect=[False, True]):
+            with patch("fastfib.utils.run_setup.prompt", side_effect=[False, True]):
                 new_run = setup_run(
                     train_dir,
                     cfg=cfg,

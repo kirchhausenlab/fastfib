@@ -16,16 +16,14 @@ from fastfib.commands import align as align_cmd
 
 class AlignmentGuardAndNumericsTests(unittest.TestCase):
     def test_depth_distances_interpolates_in_range_pairs_when_ruler_tail_flattens(self) -> None:
-        # 5 slices, 1 lag=1; sideways ruler flattens at its last two shifts (0.2, 0.2).
         n = 5
         along = np.ones((n, 2), dtype=float)
-        along[:, 1] = 0.6  # strictly inside [0.2, 1.0]
-        # shape: (n, 2_directions, 4_shifts)
+        along[:, 1] = 0.6
         sideways = np.zeros((n, 2, 4), dtype=float)
         sideways[:, :, 0] = 1.0
         sideways[:, :, 1] = 0.5
         sideways[:, :, 2] = 0.2
-        sideways[:, :, 3] = 0.2  # flattened tail: curve[-2] - curve[-1] == 0
+        sideways[:, :, 3] = 0.2
         shifts_px = np.array([0.0, 1.0, 2.0, 3.0])
 
         index, lag_of, wanted = depth._distances(along, sideways, [1], shifts_px)
@@ -34,17 +32,9 @@ class AlignmentGuardAndNumericsTests(unittest.TestCase):
         np.testing.assert_allclose(wanted, 0.8, atol=1e-6)
 
     def test_deformation_near_respects_overridden_acceptance_thresholds(self) -> None:
-        # Construct sums/counts giving a clean 0.05 reduction (below default SCREEN_FLOOR=0.07)
-        # with high z across one band of 80 rows.
         rows = 80
-        # sums shape: (rows, sides=2, methods=2 (rigid, field), parts=2)
-        # Actually _band_table expects (rows, sides, channels, parts) Wait: check shape in deformation._near!
-        # Let's build counts=(rows, 2) and sums=(rows, 2, 2, 2) -> Wait: check exact axes in _band_table.
         counts = np.full((rows, 2), 100.0)
-        # sums[:, :, 0] = rigid error (channel 0 & 1?), check via _band_table directly.
         sums = np.zeros((rows, 2, 2, 2), dtype=float)
-        # Rigid (index 0) error = 100, Field (index 1) error = 95 => reduction = 0.05 on channel 0?
-        # Wait: let's inspect exact dimensions via calling _near with lowered FLOOR/MIN_Z.
         with (
             patch.object(deformation, "_band_table") as mock_table,
             patch.object(deformation, "_band_edges", return_value=np.array([0, rows])),
@@ -90,7 +80,6 @@ class AlignmentGuardAndNumericsTests(unittest.TestCase):
 
             empty_dir = tmp / "empty"
             empty_dir.mkdir()
-            # Empty directories are replaceable (consistent with fastfib.outputs.replace_problem).
             runner._validate_claim(empty_dir, root, overwrite=True, resume=False)
 
             symlink = tmp / "link_out"
@@ -109,12 +98,10 @@ class AlignmentGuardAndNumericsTests(unittest.TestCase):
                 runner.align_dataset(["/tmp/d0"], "/tmp/out", xy_nm=5.0, z_nm=bad_z)
 
     def test_smooth_stable_solve_handles_five_or_fewer_strips(self) -> None:
-        # 4 strips -> point has length 8 (< 10); previously raised IndexError at index 10.
         centers = np.array([10.0, 30.0, 50.0, 70.0])
         radius = 2
         axis = np.arange(-radius, radius + 1, dtype=float)
         yy, xx = np.meshgrid(axis, axis, indexing="ij")
-        # Positive score peak at (0, 0) per strip.
         scores = np.stack([np.exp(-0.2 * (xx**2 + yy**2)) for _ in centers], axis=0)
         shifts, detail = smooth_solve(scores, centers, radius=radius)
         self.assertEqual(shifts.shape, (4, 2))

@@ -14,7 +14,6 @@ DEFAULT_HOST = "127.0.0.1"
 
 
 def is_loopback(host: str) -> bool:
-    """Whether only this computer can reach a server bound to ``host``."""
     if host.strip().lower() == "localhost":
         return True
     try:
@@ -24,7 +23,6 @@ def is_loopback(host: str) -> bool:
 
 
 def open_access_warning(host: str, port: int) -> str | None:
-    """What to tell someone who serves FastFIB to other computers without an access token."""
     if is_loopback(host) or (os.environ.get(TOKEN_ENV) or "").strip():
         return None
     return (
@@ -61,7 +59,6 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.world_writable:
-        # Inherited by the job processes and by uvicorn's reloader and workers.
         os.umask(0)
         print(
             "FastFIB creates files and folders that every user can change and delete (--world-writable).",
@@ -73,8 +70,6 @@ def main(argv: list[str] | None = None) -> None:
     if warning:
         print(warning, file=sys.stderr, flush=True)
 
-    # Forwarded headers are trusted from this computer only (uvicorn's default); a reverse proxy on
-    # another machine is named with uvicorn's FORWARDED_ALLOW_IPS.
     uvicorn.run(
         "fastfib_server.app:app",
         host=args.host,

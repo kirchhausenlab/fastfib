@@ -1,9 +1,3 @@
-"""Dataset cover images: the middle XY plane of a converted layer, as an 8-bit PNG.
-
-Covers are read from the converted OME-Zarr pyramid, so they can be rebuilt for an
-existing dataset without its source TIFFs or a reconversion.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -21,7 +15,6 @@ from fastfib_server.neuroglancer.manifest import cover_relative_path, zarr_root
 
 
 def cover_level(shapes_zyx: Sequence[Sequence[int]], max_dim: int = COVER_MAX_DIM) -> int:
-    """The coarsest pyramid level whose XY planes still span at least ``max_dim`` pixels; the cover is shrunk from it."""
     level = 0
     for index, shape in enumerate(shapes_zyx):
         if max(int(shape[1]), int(shape[2])) >= max_dim:
@@ -30,7 +23,6 @@ def cover_level(shapes_zyx: Sequence[Sequence[int]], max_dim: int = COVER_MAX_DI
 
 
 def write_layer_cover(arrays: Sequence[Any], cover_path: Path) -> None:
-    """Write the cover of one layer from its pyramid arrays (level 0 first)."""
     level = cover_level([array.shape for array in arrays])
     array = arrays[level]
     plane = np.asarray(array[int(array.shape[0]) // 2])
@@ -48,10 +40,6 @@ def _pyramid_arrays(layer_dir: Path) -> list[Any]:
 
 
 def regenerate_dataset_covers(package_dir: Path, manifest: dict[str, Any]) -> list[Path]:
-    """Rewrite the cover PNG of every layer of a ready dataset from its converted pyramid.
-
-    The manifest is not changed.
-    """
     written = []
     zarr_dir = zarr_root(package_dir)
     for layer in manifest.get("layers") or []:

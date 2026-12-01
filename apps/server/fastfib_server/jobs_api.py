@@ -42,19 +42,14 @@ from fastfib_server.validate_datasets import Consumer, list_top_level_tiffs, val
 
 router = APIRouter(prefix="/jobs")
 
-# Finished jobs stay listed this long.
 JOB_RETENTION_MS = 24 * 60 * 60 * 1000
-# A stopped job process gets this long to exit after SIGTERM, and then this long after SIGKILL.
 _STOP_GRACE_SECONDS = 8.0
 _KILL_WAIT_SECONDS = 5.0
-# After a job process exits, its output pipe may stay open in a process it left behind.
 _OUTPUT_GRACE_SECONDS = 5.0
-# Output lines of a job's current stage kept for the Activity panel and for failure messages.
 _LOG_TAIL_LINES = 50
 _CHECKPOINT_INSPECTION_TIMEOUT_SECONDS = 120
 
 
-# The most GPUs one job may name; which GPUs exist is checked against the machine when the job starts.
 MAX_GPUS = 64
 
 
@@ -72,7 +67,6 @@ def _roots() -> list[Path]:
 
 
 def _resolve_output_dir(save_dir: Path, name: str, *, label: str) -> Path:
-    """Resolve ``save_dir / name`` after rejecting escaping paths and symbolic links at the output path."""
     raw = save_dir / name
     resolved = raw.resolve()
     if not resolved.is_relative_to(save_dir):
@@ -83,7 +77,6 @@ def _resolve_output_dir(save_dir: Path, name: str, *, label: str) -> Path:
 
 
 def _align_replace_problem(target: Path) -> str | None:
-    """Why an alignment cannot replace ``target``; None when absent, empty, or marked by an alignment run."""
     if target.is_symlink():
         return f"{target} is a symbolic link; FastFIB does not replace it."
     if not target.exists():
@@ -101,7 +94,6 @@ def _align_replace_problem(target: Path) -> str | None:
 
 
 def _pretrain_replace_problem(run_dir: Path) -> str | None:
-    """Why Pretrain cannot replace ``run_dir``; None when absent, empty, or marked by ``pretrain_config.yaml``."""
     if run_dir.is_symlink():
         return f"{run_dir} is a symbolic link; it is not replaced."
     if not run_dir.exists():
@@ -116,8 +108,6 @@ def _pretrain_replace_problem(run_dir: Path) -> str | None:
 
 
 def _require_replaceable(outputs: Iterable[Path], kind: str) -> None:
-    """Refuse, before any overwrite question, an existing output this job type did not write: FastFIB
-    deletes only its own folders (see ``fastfib.outputs``)."""
     for output in outputs:
         problem = replace_problem(output, kind)
         if problem:
@@ -125,22 +115,18 @@ def _require_replaceable(outputs: Iterable[Path], kind: str) -> None:
 
 
 def _require_records_root(save_dir: Path) -> None:
-    """Refuse a save folder whose ``fastfib/`` cannot hold the records of its outputs."""
     problem = records.root_problem(save_dir)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
 
 
 def _require_replaceable_records(save_dir: Path, output_names: Iterable[str]) -> None:
-    """Refuse, before any overwrite question, an existing record folder FastFIB did not write."""
     problem = records.replace_records_problem(save_dir, output_names)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
 
 
 def _record_conflicts(save_dir: Path, output_names: Iterable[str]) -> list[Path]:
-    """The existing records of ``output_names`` whose output folder is gone (the overwrite question lists
-    them too: a new output replaces them)."""
     return [
         record
         for record in records.existing_records(save_dir, output_names)
@@ -149,7 +135,6 @@ def _record_conflicts(save_dir: Path, output_names: Iterable[str]) -> list[Path]
 
 
 def _require_outputs_apart(outputs: list[Path], inputs: list[Path]) -> None:
-    """Refuse outputs that are, contain or lie inside an input folder: overwrite would delete the input."""
     problem = outputs_overlap_problem(outputs, inputs)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
@@ -162,7 +147,6 @@ def _require_quantiles(quantiles: tuple[float, float]) -> None:
 
 
 def _require_valid_datasets(directories: list[Path], roots: list[Path], consumer: Consumer, label: str) -> None:
-    """Refuse folders that ``consumer`` cannot read together, with every reason the validation gives."""
     validation = validate_datasets(
         [str(directory) for directory in directories], allowed_roots=roots, round_down_shapes=False, consumer=consumer
     )
@@ -183,32 +167,24 @@ class RoiSaveDatasetSpec(BaseModel):
 class AlignPairSpec(BaseModel):
     primary_dir: str = Field(..., min_length=1)
     secondary_dir: str | None = None
-    # A detector is written when it has an output name.
     primary_output_name: str | None = None
     secondary_output_name: str | None = None
 
 
 class AlignOptions(BaseModel):
-    # Square XY pixel size and Z step (milling thickness) in nm; validated at 1 and 5 nm pixels.
     xy_nm: float = Field(1.0, gt=0, le=100_000)
     z_nm: float | None = Field(None, gt=0)
-    # None: on for pixels of at most 2 nm.
     fine_fit: bool | None = None
     even: bool = True
     compress: bool = False
-    # Saved bit depth: "keep" each set's input bit depth, or 8 / 16 for every set.
     output_bits: Literal["keep", 8, 16] = "keep"
-    # 16-bit input: quantiles of each detector's valid pixels stretched to 0–254 for measuring and 8-bit output.
     window_quantiles: tuple[float, float] = DEFAULT_QUANTILES
-    # "both": every detector of the set; one detector takes both roles of the method.
     align_with: Literal["both", "primary", "secondary"] = "both"
     deformations: bool = True
     multi_separation: bool = True
     band_correction: bool = True
     remove_lean: bool = False
-    # Rigid proposals use clipped pixels (<=1 or >=254) instead of treating them as padding.
     keep_clipped: bool = False
-    # The aligner always runs on the GPU and chooses its own number of workers.
     gpu_indices: list[int] | None = Field(None, min_length=1, max_length=MAX_GPUS)
     settings: dict[str, int | float | list[int]] = Field(default_factory=dict)
 
@@ -222,7 +198,6 @@ class StartAlignJobRequest(BaseModel):
 
 class DenoisePairSpec(BaseModel):
     primary_dir: str = Field(..., min_length=1)
-    # Without one, the set can only be denoised with an existing model (no fine-tuning).
     secondary_dir: str | None = None
     output_name: str = Field(..., min_length=1)
 
@@ -236,12 +211,9 @@ class StartRoiSaveJobRequest(BaseModel):
     y1: int
     z0: int
     z1: int
-    # A number, "NaN" (float data), or null for "No mask".
     mask_cval: float | str | None = 0
     added_padding: int = Field(0, ge=0, le=100000)
-    # 8 or 16; null keeps the input's bit depth (16 for float32 input).
     output_bits: Literal[8, 16] | None = None
-    # Quantiles of the intensity window, used when the conversion stretches one.
     window_quantiles: tuple[float, float] = DEFAULT_QUANTILES
     interpolate_x: float = Field(1.0, gt=0, le=10)
     interpolate_y: float = Field(1.0, gt=0, le=10)
@@ -254,29 +226,22 @@ class StartRoiSaveJobRequest(BaseModel):
 class StartDenoiseJobRequest(BaseModel):
     save_dir: str = Field(..., min_length=1)
     pairs: list[DenoisePairSpec] = Field(..., min_length=1)
-    # A bundled model (its id, see denoise_models.BUNDLED_MODELS) or a saved checkpoint file.
     model_source: Literal["bundled", "saved"] = "bundled"
     bundled_model: str | None = None
     checkpoint_path: str | None = None
     finetune: bool = True
     deblur: bool = True
-    # Deblur strength per axis (inference sigma in pixels: Z, Y, X for 3D; Y, X for 2D), each at most the
-    # model's sigma_max on that axis; 0 is no deblur along that axis. Null: the model's sigma_max.
     deblur_strength: list[float] | None = Field(None, min_length=2, max_length=3)
-    # Saved planes: 8-bit or 16-bit, whatever the (8-bit) input.
     output_bits: Literal[8, 16] = 8
     compress: bool = False
     gpu_indices: list[int] = Field(..., min_length=1, max_length=MAX_GPUS)
     use_compile: bool = True
-    # Settings left out take the Denoise template of the model's 2D/3D (see ``_denoise_defaults``).
     base_finetune_batch_size: int | None = Field(None, ge=1, le=65536)
-    # At least 1000, so that the deblur sigma ramp (500 steps) reaches sigma_max for half the run.
     base_finetune_iterations: int | None = Field(None, ge=1000, le=10_000_000)
     deblur_finetune_batch_size: int | None = Field(None, ge=1, le=65536)
     deblur_finetune_iterations: int | None = Field(None, ge=1000, le=10_000_000)
     inference_batch_size: int | None = Field(None, ge=1, le=65536)
     inference_quantiles: tuple[float, float] | None = None
-    # Delete the prepared data (the record's denoise/dataset/) once every output is written.
     delete_dataset: bool = True
     overwrite: bool = False
 
@@ -297,11 +262,6 @@ class PretrainSetSpec(BaseModel):
 
 
 class StartPretrainJobRequest(BaseModel):
-    """A new model trained from scratch (base, deblur, or both) in ``save_dir/model_name``.
-
-    Settings left out take the packaged recipe of the chosen 2D/3D (``config_default*.yaml``).
-    """
-
     save_dir: str = Field(..., min_length=1)
     model_name: str = Field(..., min_length=1)
     training_sets: list[PretrainSetSpec] = Field(..., min_length=1)
@@ -309,10 +269,7 @@ class StartPretrainJobRequest(BaseModel):
     dimension: Literal["2d", "3d"]
     base: bool = True
     deblur: bool = True
-    # Deblur only: the base model the deblur model is trained on (a base checkpoint with a record).
     base_checkpoint: str | None = None
-    # The largest blur per axis (pixels: Z, Y, X for 3D; Y, X for 2D) the deblur model learns to undo;
-    # required with deblur. 0 on an axis: no blur along it.
     sigma_max: list[float] | None = Field(None, min_length=2, max_length=3)
     base_steps: int | None = Field(None, ge=1000, le=10_000_000)
     deblur_steps: int | None = Field(None, ge=1000, le=10_000_000)
@@ -357,9 +314,6 @@ def _new_job_id(prefix: str) -> str:
 
 @dataclass(kw_only=True)
 class JobBase:
-    """What every job has: owner, status, progress counts, and the means to stop and queue it."""
-
-    # The job's "type" in the listing.
     kind: ClassVar[str]
 
     job_id: str
@@ -373,21 +327,17 @@ class JobBase:
     error: str | None = None
     current: str | None = "Starting…"
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
-    # Set only when the owner stops the job.
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
     thread: threading.Thread | None = field(default=None, repr=False, compare=False)
     queued_runner: Callable[[], None] | None = field(default=None, repr=False, compare=False)
     queued_thread_name: str | None = field(default=None, repr=False, compare=False)
 
     def details(self) -> dict[str, Any]:
-        """The listing's fields of this kind of job; called under ``lock``."""
         return {}
 
 
 @dataclass(kw_only=True)
 class StagedJob(JobBase):
-    """A job run as FastFIB processes, one per stage, whose output tail and progress are kept."""
-
     log_tail: list[str] = field(default_factory=list)
     progress: StageProgress | None = field(default=None, repr=False, compare=False)
 
@@ -412,7 +362,6 @@ class RoiSaveJobState(JobBase):
     copy_metadata_risky: bool
     round_down_shapes: bool
     overwrite: bool
-    # Per dataset, once the slices are written: the conversion applied (see roi.txt).
     conversions: list[dict] | None = None
 
     def details(self) -> dict[str, Any]:
@@ -446,9 +395,7 @@ class NeuroglancerConvertJobState(JobBase):
     manifest: dict[str, Any] | None = None
     eta_seconds: float | None = None
     phase: str | None = None
-    # The export also holds a copy of each layer's source TIFFs (<name>_tiff/).
     include_tiffs: bool = False
-    # Labelled boxes with no data: name, offset_xyz and size_xyz in voxels.
     boxes: list[dict[str, Any]] = field(default_factory=list)
 
     def details(self) -> dict[str, Any]:
@@ -470,14 +417,10 @@ class AlignJobState(StagedJob):
     kind: ClassVar[str] = "align"
 
     save_dir: str
-    # Each pair's run_dir is <record of its first written output>/alignment; record_dirs lists the records
-    # of its written outputs, that one first.
     pairs: list[dict[str, Any]]
     overwrite: bool
     options: dict[str, Any] = field(default_factory=dict)
-    # The run's non-zero warning counts (status.json "warnings"), such as unmatched slice pairs.
     warnings: dict[str, int] = field(default_factory=dict)
-    # One submission with several pairs becomes one job per pair: this is pair batch_index of batch_size.
     batch_index: int = 1
     batch_size: int = 1
 
@@ -499,18 +442,15 @@ class DenoiseJobState(StagedJob):
     kind: ClassVar[str] = "denoise"
 
     save_dir: str
-    # The files the outputs share: denoise/ in the record of the first output, linked from the others.
     work_dir: str
     config_path: str
     manifest_path: str
     pairs: list[dict[str, str]]
-    # 2D/3D of the model (from its record); its name (a bundled model's label or the file path).
     dimension: str
     model_name: str
     model_source: str
     checkpoint_path: str
     checkpoint_metadata: dict[str, Any]
-    # What fine-tuning and inference start from: the base (or a deblur file holding it) and the deblur model.
     start_base_checkpoint: str
     start_deblur_checkpoint: str
     final_checkpoint_path: str
@@ -525,16 +465,13 @@ class DenoiseJobState(StagedJob):
     inference_batch_size: int
     inference_quantiles: list[float]
     overwrite: bool
-    # The deblur model's sigma_max (per axis) and the inference sigma; None without deblur.
     sigma_max: list[float] | None = None
     deblur_strength: list[float] | None = None
     output_bits: int = 8
     compress: bool = False
     delete_dataset: bool = True
     dataset_deleted: bool = False
-    # Set once the job has replaced the records: before that, work_dir may belong to an earlier run.
     records_written: bool = False
-    # Problems that did not fail the job, such as prepared data that could not be deleted.
     warnings: list[str] = field(default_factory=list)
 
     def details(self) -> dict[str, Any]:
@@ -587,12 +524,10 @@ class PretrainJobState(StagedJob):
     deblur: bool
     base_checkpoint: str
     sigma_max: list[float] | None
-    # The recipe's values as used (the template's, changed by the request); see _pretrain_settings.
     settings: dict[str, Any]
     gpu_indices: list[int]
     overwrite: bool
     final_checkpoint_path: str
-    # A resumed job continues the stage it stopped in from its last save and skips the finished stages.
     resume: bool = False
 
     def details(self) -> dict[str, Any]:
@@ -648,7 +583,6 @@ def _finish_stage(job: StagedJob) -> None:
 
 
 def _progress_summary(job: StagedJob) -> dict[str, Any]:
-    """Overall fraction, current step and remaining-time estimates of a staged job; call under job.lock."""
     progress = job.progress
     if progress is None:
         return {"fraction": None, "step": None, "etaSeconds": None, "stageEtaSeconds": None}
@@ -663,8 +597,6 @@ def _progress_summary(job: StagedJob) -> dict[str, Any]:
 
 
 class JobStopped(RuntimeError):
-    """Raised inside a job when its owner stopped it."""
-
     def __init__(self) -> None:
         super().__init__("Job stopped.")
 
@@ -675,7 +607,6 @@ def _raise_if_stopped(job: JobBase) -> None:
 
 
 def finish_job(job: JobBase, exc: Exception | None, *, done_label: str = "Done") -> None:
-    """End a job: completed without ``exc``; with one, stopped when its owner stopped it, else failed."""
     with job.lock:
         if exc is None:
             job.status = "completed"
@@ -782,7 +713,6 @@ def launch_or_queue_job(
     thread_name: str,
     queue: bool,
 ) -> None:
-    """Register ``job`` and run ``runner`` now, or after the owner's earlier queued jobs when ``queue``."""
     with job.lock:
         job.status = "queued" if queue else "running"
         job.current = "Queued" if queue else "Starting…"
@@ -807,7 +737,6 @@ def launch_or_queue_job(
 
 
 def _require_available_gpus(indices: list[int]) -> None:
-    """Reject GPU indices this machine does not have; the stages would otherwise run on the CPU."""
     status = get_nvidia_gpu_memory()
     if not status.get("nvidiaSmiAvailable") or status.get("error"):
         reason = status.get("error") or "nvidia-smi is not available"
@@ -834,7 +763,6 @@ _inspected_checkpoints: dict[tuple[str, int, int], dict[str, Any]] = {}
 
 
 def _inspect_denoise_checkpoint(checkpoint_path: Path) -> dict[str, Any]:
-    """The record of a checkpoint (kind, dimension, sigma_max), read by the fastfib environment."""
     stat = checkpoint_path.stat()
     key = (str(checkpoint_path), stat.st_mtime_ns, stat.st_size)
     if key in _inspected_checkpoints:
@@ -869,8 +797,6 @@ _AXES = {2: "Y, X", 3: "Z, Y, X"}
 
 
 def _per_axis_problem(values: list[float], ndim: int, label: str, limits: list[float] | None = None) -> str | None:
-    """Why per-axis blur values (pixels) cannot be used: one per axis, none negative, not all 0, each within
-    ``limits`` (the model's sigma_max) when given."""
     if len(values) != ndim:
         return f"{label} needs {ndim} values ({_AXES[ndim]})."
     if any(not math.isfinite(v) or v < 0 for v in values):
@@ -897,7 +823,6 @@ _DENOISE_SETTINGS = (
 
 
 def _denoise_defaults(dimension: str) -> dict[str, Any]:
-    """The run settings of the 2D or 3D Denoise template: what the page shows and a request left out."""
     template_path = _denoise_template_config_path(dimension)
     if not template_path.is_file():
         raise HTTPException(status_code=500, detail=f"Missing Denoise configuration template: {template_path}")
@@ -917,8 +842,6 @@ def _bundled_checkpoint_path(model_id: str, variant: Literal["base", "deblur"]) 
 
 
 def _build_denoise_config(job: DenoiseJobState) -> None:
-    """The job's config: the template of its 2D/3D (how to run) with its paths and choices. The network
-    and sigma_max are not set here: every stage reads them from the checkpoint it starts from."""
     work_dir = Path(job.work_dir)
     spec = get_denoise_run_spec(job.dimension)
     base_ckpt = Path(job.start_base_checkpoint)
@@ -1004,7 +927,6 @@ def _build_denoise_config(job: DenoiseJobState) -> None:
     _write_denoise_run_manifest(job)
 
 
-# The folder in the record of a Denoise run's first output that holds what its outputs share.
 _DENOISE_SHARED = "denoise"
 
 
@@ -1049,25 +971,17 @@ def _write_denoise_run_manifest(job: DenoiseJobState) -> None:
     OmegaConf.save(config=OmegaConf.create(payload), f=manifest_path)
 
 
-# --- Pretrain: a new model trained from scratch -------------------------------------------------------
-
-# The run's config in its folder; also what marks a folder as a Pretrain run (only those are replaced).
 _PRETRAIN_CONFIG = "pretrain_config.yaml"
-# Each step of a run that has started ("started") or finished ("done"), so that a resumed run continues
-# the step it stopped in and skips the finished ones.
 _PRETRAIN_PROGRESS = "pretrain_progress.json"
-# The trained steps: their folder in the run (where they save last.pt) and their name.
 _PRETRAIN_TRAINED = {"base": ("train", "Base"), "deblur": ("train_deblur", "Deblur")}
 
 
 def _pretrain_template_path(dimension: str) -> Path:
-    """The packaged recipe of a 2D or 3D model, the Pretrain page's template."""
     name = "config_default.yaml" if dimension == "3d" else "config_default_2d.yaml"
     return fastfib_env.fastfib_root() / "src" / "fastfib" / "config" / name
 
 
 def _pretrain_settings(template: Any, payload: StartPretrainJobRequest) -> dict[str, Any]:
-    """The recipe as used: each setting from the request, else the template's."""
 
     def pick(value: Any, default: Any) -> Any:
         return default if value is None else value
@@ -1115,9 +1029,6 @@ def _pretrain_settings_problem(
 
 
 def _patch_depth_problem(patch_shape: list[int], extra_pad: list[int], depth: int, dimension: str) -> str | None:
-    """Why the network cannot take these patches. It halves its input ``depth`` times, so every size it
-    is given must be a multiple of 2**depth: the patch in training, and the patch with its padding on
-    both sides in validation and when the model is applied."""
     factor = 2**depth
     axes = range(3) if dimension == "3d" else range(1, 3)
     names = "ZYX"
@@ -1142,12 +1053,6 @@ def _pretrain_progress(run: Path) -> dict[str, str]:
 
 
 def _resume_checkpoints(job: PretrainJobState) -> dict[str, Path]:
-    """The save each trained step of a resumed job continues from.
-
-    A step that started and did not finish continues from its ``last.pt``; one that finished or never
-    started needs none. Raises ValueError when a needed save (or the finished base model the deblur
-    step trains on) is missing.
-    """
     run = Path(job.run_dir)
     progress = _pretrain_progress(run)
     checkpoints: dict[str, Path] = {}
@@ -1169,7 +1074,6 @@ def _resume_checkpoints(job: PretrainJobState) -> dict[str, Path]:
 
 
 def _build_pretrain_config(job: PretrainJobState) -> None:
-    """The run's config: the packaged recipe of its 2D/3D with the job's data, settings and paths."""
     run = Path(job.run_dir)
     settings = job.settings
     resume_from = _resume_checkpoints(job) if job.resume else {}
@@ -1186,7 +1090,6 @@ def _build_pretrain_config(job: PretrainJobState) -> None:
     for name in ("chs_hidden", "depth", "kernel_size"):
         cfg.model[name] = settings[name]
 
-    # The deblur stage follows these through the template's interpolations.
     cfg.train.enable_validation = bool(job.validation_sets)
     cfg.train.save_freq = settings["save_interval"]
     cfg.train.val_freq = settings["save_interval"]
@@ -1204,7 +1107,6 @@ def _build_pretrain_config(job: PretrainJobState) -> None:
     cfg.train_deblur.lambda_anchor = settings["lambda_anchor"]
     cfg.train_deblur.lambda_zero_consistency = settings["lambda_zero_consistency"]
     cfg.train_deblur.sigma_ramp_steps = settings["sigma_ramp_steps"]
-    # A resumed step continues from its last save; a step that starts afresh has none.
     cfg.train.load_ckpt = str(resume_from.get("base", ""))
     cfg.train_deblur.load_ckpt = str(resume_from.get("deblur", ""))
 
@@ -1230,7 +1132,6 @@ def _run_pretrain_job(job: PretrainJobState) -> None:
         )
         planned: list[tuple[str, str, str, bool, float]] = []
         if progress.get("preprocess") != "done":
-            # Preparing the data takes far less than the training; a small share of the whole.
             planned.append(("Prepare data", "preprocess", "preprocess.py", False, 0.02 * total_steps))
         if job.base and progress.get("base") != "done":
             planned.append(("Base training", "base", "train.py", True, float(job.settings["base_steps"])))
@@ -1275,8 +1176,6 @@ def _run_fastfib_script(
     use_gpus: bool,
     config_path: str | Path | None = None,
 ) -> None:
-    """Run ``fastfib/scripts/<script_name> --config <config>`` as a stage of ``job``; on the job's GPUs
-    when ``use_gpus``, with one process per GPU when there are several."""
     fastfib_root = fastfib_env.fastfib_root()
     script = fastfib_root / "scripts" / script_name
     resolved_config_path = Path(job.config_path if config_path is None else config_path)
@@ -1302,7 +1201,6 @@ def _run_fastfib_script(
     _run_job_process(job, stage_label, cmd, env, fastfib_root)
 
 
-# Job processes run in their own sessions, so they would outlive the server; it stops them on exit.
 _live_processes: set[subprocess.Popen[str]] = set()
 _live_processes_lock = threading.Lock()
 
@@ -1317,7 +1215,6 @@ def _stop_live_processes() -> None:
 
 
 def _run_job_process(job: StagedJob, stage_label: str, cmd: list[str], env: dict[str, str], cwd: Path) -> None:
-    """Run ``cmd`` as one stage of ``job``: keep its output tail, stop it with the job, fail on a non-zero exit."""
     tail: deque[str] = deque(maxlen=_LOG_TAIL_LINES)
     with job.lock:
         job.current = stage_label
@@ -1396,7 +1293,6 @@ def _follow_job_process(job: StagedJob, stage_label: str, process: subprocess.Po
         if process.poll() is not None and not reader_done:
             exited_at = exited_at or time.monotonic()
             if time.monotonic() - exited_at > _OUTPUT_GRACE_SECONDS:
-                # Something the stage started still holds its output; stop it rather than wait forever.
                 _kill_process_group(process)
                 break
 
@@ -1415,7 +1311,6 @@ def _align_stage_label(job: AlignJobState, idx: int) -> str:
 
 
 def _number(value: float) -> str:
-    """Exact command-line text of a number: 5 for 5.0, every digit otherwise."""
     return str(int(value)) if float(value).is_integer() else repr(float(value))
 
 
@@ -1464,18 +1359,15 @@ def _align_command(job: AlignJobState, pair: dict[str, Any]) -> list[str]:
         cmd.append("--remove-lean")
     if options.get("keep_clipped"):
         cmd.append("--keep-clipped")
-    # Pairs that cannot be matched keep zero movement and mark the run with warnings.
     cmd.append("--allow-unresolved-rigid")
     for name, value in (options.get("settings") or {}).items():
         cmd += ["--setting", alignment_settings.setting_argument(name, value)]
     if job.overwrite:
-        # The command replaces only folders written by an alignment run; anything else fails the job.
         cmd.append("--overwrite")
     return cmd
 
 
 def _alignment_warnings(run_dir: Path) -> dict[str, int]:
-    """The non-zero warning counts of a finished alignment run, from its status record."""
     status_path = run_dir / "status.json"
     try:
         status = json.loads(status_path.read_text())
@@ -1485,9 +1377,6 @@ def _alignment_warnings(run_dir: Path) -> dict[str, int]:
 
 
 def _replace_align_records(job: AlignJobState, pair: dict[str, Any]) -> None:
-    """New records for the set's outputs, the first holding the run and the other linking to it. The
-    outputs are checked first as the alignment command will check them, so that a run refused there has
-    not already replaced the records."""
     for role in _DETECTORS:
         target = pair[f"{role}_output_dir"]
         if not target or not (Path(target).exists() or Path(target).is_symlink()):
@@ -1503,7 +1392,6 @@ def _replace_align_records(job: AlignJobState, pair: dict[str, Any]) -> None:
 
 def _run_align_job(job: AlignJobState) -> None:
     try:
-        # The alignment runs many processes; each must stay single-threaded.
         env = fastfib_env.subprocess_env(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
         gpu_indices = job.options.get("gpu_indices")
         if gpu_indices:
@@ -1534,7 +1422,6 @@ def _run_align_job(job: AlignJobState) -> None:
 
 
 def _run_denoise_stages(job: DenoiseJobState) -> None:
-    # Every output and record is checked before any is deleted; only an earlier Denoise output is replaced.
     output_dirs = [Path(pair["output_dir"]) for pair in job.pairs]
     for output_dir in output_dirs:
         if (output_dir.exists() or output_dir.is_symlink()) and not job.overwrite:
@@ -1560,7 +1447,6 @@ def _run_denoise_stages(job: DenoiseJobState) -> None:
     for idx, pair in enumerate(job.pairs):
         stages.append((f"Inference {idx + 1}/{inference_count}", "inference.py", True, pair["config_path"]))
 
-    # The fine-tune runs its base and then its deblur steps in one process.
     finetune_steps = {"finetune.base": float(job.base_finetune_iterations)}
     if job.deblur:
         finetune_steps["finetune.deblur"] = float(job.deblur_finetune_iterations)
@@ -1583,7 +1469,6 @@ def _run_denoise_stages(job: DenoiseJobState) -> None:
 
 
 def _delete_denoise_dataset(job: DenoiseJobState) -> None:
-    """Delete the prepared data of a finished run; a failure is a warning, since every output is written."""
     dataset_dir = Path(job.work_dir) / "dataset"
     try:
         if dataset_dir.exists():
@@ -1629,8 +1514,6 @@ def _run_roi_save_job(job: RoiSaveJobState) -> None:
             mask_cval=job.mask_cval,
             allowed_roots=_roots(),
         )
-        # Every output is checked before the records are replaced; save_roi_fast replaces both together
-        # only after validation and window measurement succeed.
         for plan in plans:
             problem = replace_problem(plan.output_dir, "roi")
             if problem:
@@ -1736,7 +1619,6 @@ def start_roi_save_job(
 
         out_dir = _resolve_output_dir(save_dir, save_to, label="save-to folder")
 
-        # A cval the data cannot hold is refused now; an empty folder fails when the job plans its slices.
         first_tiff = next(iter(list_top_level_tiffs(resolved, allowed_roots=roots)), None)
         if first_tiff is not None:
             try:
@@ -1807,14 +1689,11 @@ def start_roi_save_job(
 
 
 _DETECTORS = ("primary", "secondary")
-# The alignment run's folder in the record of a set's first written output.
 _ALIGN_RUN = "alignment"
-# fastfib.alignment.runner.MARKER, in each folder an alignment run wrote (not imported: the runner loads torch).
 ALIGNMENT_MARKER = ".fastfib-alignment"
 
 
 def _align_output_names(pair: dict[str, Any]) -> list[str]:
-    """The written outputs of an alignment set, primary first."""
     return [pair[f"{role}_output_name"] for role in _DETECTORS if pair[f"{role}_output_name"]]
 
 
@@ -1824,7 +1703,6 @@ def start_align_job(
     x_fastfib_clientid: str | None = Header(None),
     queue: bool = False,
 ) -> JSONResponse:
-    """Queue one alignment (``fastfib.commands.align``) per detector set."""
     client_id = require_client_id(x_fastfib_clientid)
     roots = _roots()
     options = payload.options
@@ -1896,7 +1774,6 @@ def start_align_job(
                 "primary_output_dir": outputs.get("primary", ""),
                 "secondary_output_name": names.get("secondary", ""),
                 "secondary_output_dir": outputs.get("secondary", ""),
-                # The run's files, in the record of the first written output; the other one links to them.
                 "run_dir": str(Path(record_dirs[0]) / _ALIGN_RUN),
                 "record_dirs": record_dirs,
             }
@@ -1969,7 +1846,6 @@ class InspectDenoiseCheckpointRequest(BaseModel):
 
 @router.post("/denoise/inspect-checkpoint")
 def inspect_denoise_checkpoint_endpoint(payload: InspectDenoiseCheckpointRequest) -> dict:
-    """What the Denoise page shows for a custom checkpoint, from its record: kind, 2D/3D, sigma_max."""
     path = require_path(payload.path, _roots(), "file", "Saved Denoise checkpoint")
     try:
         metadata = _inspect_denoise_checkpoint(path)
@@ -1985,7 +1861,6 @@ def inspect_denoise_checkpoint_endpoint(payload: InspectDenoiseCheckpointRequest
 
 @router.get("/denoise/bundled-models")
 def bundled_denoise_models() -> list[dict]:
-    """The bundled models, each with its deblur model's sigma_max, or why it cannot be used."""
     models = []
     for model in BUNDLED_MODELS:
         entry: dict[str, Any] = {
@@ -2015,7 +1890,6 @@ def bundled_denoise_models() -> list[dict]:
 
 @router.get("/denoise/defaults")
 def denoise_defaults(dimension: Literal["2d", "3d"]) -> dict:
-    """The Denoise template's run settings of a 2D or 3D model, which the Denoise page starts from."""
     return _denoise_defaults(dimension)
 
 
@@ -2044,7 +1918,6 @@ def start_denoise_job(
             detail="Fine-tuning learns from the pair of detectors; these sets have only one. Choose Inference only.",
         )
 
-    # The model: a bundled one or a saved file. Its record says what it is (2D/3D, kind, sigma_max).
     def inspected(path: Path) -> dict[str, Any]:
         try:
             return _inspect_denoise_checkpoint(path)
@@ -2067,7 +1940,6 @@ def start_denoise_job(
         checkpoint_path = str(selected_checkpoint)
         model_name = checkpoint_path
         dimension = checkpoint_metadata["dimension"]
-        # One file: a base model, or a deblur model that also holds its base.
         start_base_checkpoint = checkpoint_path
         is_deblur_file = checkpoint_metadata["kind"] == "deblur"
         start_deblur_checkpoint = checkpoint_path if payload.deblur and is_deblur_file else ""
@@ -2099,7 +1971,6 @@ def start_denoise_job(
     if not template_path.is_file():
         raise HTTPException(status_code=400, detail=f"Missing Denoise configuration template: {template_path}")
 
-    # The deblur strength is the inference sigma, at most the deblur model's (recorded) sigma_max.
     sigma_max: list[float] | None = None
     deblur_strength: list[float] | None = None
     if payload.deblur:
@@ -2147,12 +2018,10 @@ def start_denoise_job(
         pairs.append(
             {
                 "primary_dir": str(primary_dir),
-                # Without a secondary detector the primary is given as both: inference uses only the first.
                 "secondary_dir": str(secondary_dir or primary_dir),
                 "output_name": output_name,
                 "output_dir": str(output_dir),
                 "record_dir": str(record_dir),
-                # Config and log of this pair's inference; its planes go straight to output_dir.
                 "run_dir": str(record_dir / "inference"),
                 "config_path": str(record_dir / "inference_config.yaml"),
             }
@@ -2160,7 +2029,6 @@ def start_denoise_job(
 
     output_names = [pair["output_name"] for pair in pairs]
     record_dirs = [Path(pair["record_dir"]) for pair in pairs]
-    # The files every output shares (settings, prepared data, fine-tuned model) are in the first record.
     work_dir = record_dirs[0] / _DENOISE_SHARED
     _require_outputs_apart([*record_dirs, *(Path(pair["output_dir"]) for pair in pairs)], inputs)
 
@@ -2204,7 +2072,6 @@ def start_denoise_job(
             },
         )
 
-    # Each run setting from the request, else the template's of the model's 2D/3D.
     defaults = _denoise_defaults(dimension)
     run_settings = {
         name: defaults[name] if getattr(payload, name) is None else getattr(payload, name) for name in _DENOISE_SETTINGS
@@ -2267,7 +2134,6 @@ def start_denoise_job(
 
 @router.get("/pretrain/defaults")
 def pretrain_defaults(dimension: Literal["2d", "3d"]) -> dict:
-    """The packaged recipe's settings of a 2D or 3D model, which the Pretrain page starts from."""
     template_path = _pretrain_template_path(dimension)
     if not template_path.is_file():
         raise HTTPException(status_code=500, detail=f"Missing Pretrain configuration template: {template_path}")
@@ -2309,7 +2175,6 @@ def start_pretrain_job(
     if problem:
         raise HTTPException(status_code=400, detail=problem)
 
-    # Deblur alone builds on an existing base model; its record decides the network.
     base_checkpoint = ""
     if payload.deblur and not payload.base:
         if not (payload.base_checkpoint or "").strip():
@@ -2327,13 +2192,11 @@ def start_pretrain_job(
                 detail=f"{path} is a {metadata['dimension'].upper()} model, but this is a {payload.dimension.upper()} training.",
             )
         base_checkpoint = str(path)
-        # The deblur model takes the base model's network, whatever the form says.
         depth = int(metadata["network"]["depth"])
     elif (payload.base_checkpoint or "").strip():
         raise HTTPException(status_code=400, detail="A base model is chosen only when Deblur is trained without Base.")
     else:
         depth = int(settings["depth"])
-    # Checked now: the training itself would fail only after the data are prepared.
     problem = _patch_depth_problem(
         settings["patch_shape"], [int(v) for v in template.data.patch_extra_pad], depth, payload.dimension
     )
@@ -2422,7 +2285,6 @@ def resume_pretrain_job(
     x_fastfib_clientid: str | None = Header(None),
     queue: bool = False,
 ) -> dict:
-    """Continue a stopped or failed Pretrain job from its last save, skipping the finished steps."""
     client_id = require_client_id(x_fastfib_clientid)
     with _jobs_lock:
         job = _jobs.get(payload.job_id)
@@ -2438,7 +2300,6 @@ def resume_pretrain_job(
             _resume_checkpoints(job)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        # Taken here, under the lock: a second request for the same job now finds it running.
         job.status = "running"
         job.current = "Starting…"
         job.resume = True
@@ -2453,7 +2314,6 @@ def resume_pretrain_job(
 
 
 def _summary_base(job: JobBase) -> dict[str, Any]:
-    """The listing's fields every job has; call under ``job.lock``."""
     return {
         "jobId": job.job_id,
         "type": job.kind,
@@ -2494,7 +2354,6 @@ def cancel_job(payload: CancelJobRequest, x_fastfib_clientid: str | None = Heade
 
     with job.lock:
         if job.status == "queued":
-            # Never started: it leaves the queue as a stopped job. The scheduler takes only queued jobs.
             job.status = "halted"
             job.current = "Stopped"
             job.finished_at_ms = _now_ms()
@@ -2511,7 +2370,6 @@ def cancel_job(payload: CancelJobRequest, x_fastfib_clientid: str | None = Heade
 
 @router.post("/clear")
 def clear_jobs(x_fastfib_clientid: str | None = Header(None)) -> dict:
-    """Remove the owner's finished jobs; running and queued ones stay."""
     client_id = require_client_id(x_fastfib_clientid)
     removed = 0
     with _jobs_lock:

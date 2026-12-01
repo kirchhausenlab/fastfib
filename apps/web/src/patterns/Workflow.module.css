@@ -48,7 +48,6 @@
   min-width: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto minmax(180px, 0.42fr);
-  /* Text of different sizes (Save, the mono path, to, the folder name) shares one baseline. */
   align-items: baseline;
   gap: var(--space-3);
   padding: 8px 10px;
@@ -171,7 +170,6 @@
   border-top: 1px solid var(--color-border);
 }
 
-/* A step within an advanced-options topic, indented under the topic with its own constants. */
 .advancedStep {
   display: grid;
   gap: var(--space-3);
@@ -186,7 +184,6 @@
   font-weight: 650;
 }
 
-/* A step whose checkbox is its title. */
 .advancedStep .stepCheck {
   font-weight: 650;
 }
@@ -197,7 +194,6 @@
   min-width: 0;
 }
 
-/* Constants sit in fixed columns, so short rows do not stretch and the sets line up. */
 .parameterSet .controlGrid {
   grid-template-columns: repeat(auto-fill, minmax(150px, 190px));
 }
@@ -212,7 +208,6 @@
   font-size: var(--font-size-sm);
 }
 
-/* A short caution in a settings row, next to the control it is about. */
 .rowWarning {
   margin: 0;
   color: var(--color-warning);
@@ -225,12 +220,10 @@
   min-width: 200px;
 }
 
-/* Inside a settings row, so that it outranks the inline field's own column rule. */
 .settingRow .quantileField {
   grid-template-columns: auto 104px;
 }
 
-/* One value per axis (Z, Y, X) after a shared label such as "Strength (px)". */
 .settingRow .axisField {
   grid-template-columns: auto 72px;
 }
@@ -253,7 +246,6 @@
   font-weight: 650;
 }
 
-/* An alert message with its recovery action at the end of the line. */
 .alertWithAction {
   display: flex;
   align-items: center;
@@ -264,7 +256,6 @@
 .controlGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  /* A label that wraps to two lines must not push its input below the others in the row. */
   align-items: end;
   gap: var(--space-3);
 }

@@ -124,7 +124,7 @@ class FinetuneOrchestratorTests(unittest.TestCase):
                 calls.append("run")
                 raise RuntimeError("training failed")
 
-            def log(self, message):  # pragma: no cover - failure path
+            def log(self, message):
                 _ = message
 
             def release_resources(self):

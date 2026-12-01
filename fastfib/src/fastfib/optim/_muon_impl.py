@@ -13,8 +13,6 @@ import torch.distributed as dist
 
 
 def zeropower_via_newtonschulz5(G: torch.Tensor, steps: int) -> torch.Tensor:
-    """Approximate the nearest orthogonal matrix using the Muon NS iteration."""
-
     assert G.ndim >= 2
     a, b, c = (3.4445, -4.7750, 2.0315)
     X = G.bfloat16()
@@ -33,8 +31,6 @@ def zeropower_via_newtonschulz5(G: torch.Tensor, steps: int) -> torch.Tensor:
 
 
 def _reshape_for_muon(update: torch.Tensor) -> tuple[torch.Tensor, torch.Size | None]:
-    """View convolution kernels as matrices, preserving 2D matrix weights."""
-
     if update.ndim <= 2:
         return update, None
     return update.reshape(update.shape[0], -1), update.shape
@@ -91,10 +87,18 @@ def _pad_count(num_params: int, world_size: int) -> int:
     return (-num_params) % world_size
 
 
-def _distributed_muon_step(
-    optimizer: torch.optim.Optimizer,
-    group: dict,
-) -> None:
+def _apply_muon_update(optimizer: torch.optim.Optimizer, group: dict, p: torch.Tensor) -> None:
+    if p.grad is None:
+        return
+    state = optimizer.state[p]
+    if len(state) == 0:
+        state["momentum_buffer"] = torch.zeros_like(p)
+    update = muon_update(p.grad, state["momentum_buffer"], beta=group["momentum"])
+    p.mul_(1 - group["lr"] * group["weight_decay"])
+    p.add_(update, alpha=-group["lr"])
+
+
+def _distributed_muon_step(optimizer: torch.optim.Optimizer, group: dict) -> None:
     params = group["params"]
     world_size = dist.get_world_size()
     rank = dist.get_rank()
@@ -103,39 +107,19 @@ def _distributed_muon_step(
 
     for base_i in range(0, len(params), world_size):
         if base_i + rank < len(params):
-            p = params[base_i + rank]
-            if p.grad is not None:
-                state = optimizer.state[p]
-                if len(state) == 0:
-                    state["momentum_buffer"] = torch.zeros_like(p)
-                update = muon_update(p.grad, state["momentum_buffer"], beta=group["momentum"])
-                p.mul_(1 - group["lr"] * group["weight_decay"])
-                p.add_(update, alpha=-group["lr"])
+            _apply_muon_update(optimizer, group, params[base_i + rank])
         dist.all_gather(
             params_pad[base_i : base_i + world_size],
             params_pad[base_i + rank],
         )
 
 
-def _single_device_muon_step(
-    optimizer: torch.optim.Optimizer,
-    group: dict,
-) -> None:
+def _single_device_muon_step(optimizer: torch.optim.Optimizer, group: dict) -> None:
     for p in group["params"]:
-        if p.grad is None:
-            continue
-        state = optimizer.state[p]
-        if len(state) == 0:
-            state["momentum_buffer"] = torch.zeros_like(p)
-        update = muon_update(p.grad, state["momentum_buffer"], beta=group["momentum"])
-        p.mul_(1 - group["lr"] * group["weight_decay"])
-        p.add_(update, alpha=-group["lr"])
+        _apply_muon_update(optimizer, group, p)
 
 
-def _adam_step(
-    optimizer: torch.optim.Optimizer,
-    group: dict,
-) -> None:
+def _adam_step(optimizer: torch.optim.Optimizer, group: dict) -> None:
     for p in group["params"]:
         if p.grad is None:
             continue
@@ -157,7 +141,9 @@ def _adam_step(
         p.add_(update, alpha=-group["lr"])
 
 
-class MuonWithAuxAdam(torch.optim.Optimizer):
+class _BaseMuonWithAuxAdam(torch.optim.Optimizer):
+    _muon_step = staticmethod(_single_device_muon_step)
+
     def __init__(self, param_groups: list[dict]) -> None:
         for group in param_groups:
             assert "use_muon" in group
@@ -177,35 +163,16 @@ class MuonWithAuxAdam(torch.optim.Optimizer):
 
         for group in self.param_groups:
             if group["use_muon"]:
-                _distributed_muon_step(self, group)
+                self._muon_step(self, group)
             else:
                 _adam_step(self, group)
 
         return loss
 
 
-class SingleDeviceMuonWithAuxAdam(torch.optim.Optimizer):
-    def __init__(self, param_groups: list[dict]) -> None:
-        for group in param_groups:
-            assert "use_muon" in group
-            if group["use_muon"]:
-                group["params"] = sorted(group["params"], key=lambda x: x.size(), reverse=True)
-                _muon_init_group(group)
-            else:
-                _adam_init_group(group)
-        super().__init__(param_groups, dict())
+class MuonWithAuxAdam(_BaseMuonWithAuxAdam):
+    _muon_step = staticmethod(_distributed_muon_step)
 
-    @torch.no_grad()
-    def step(self, closure=None):
-        loss = None
-        if closure is not None:
-            with torch.enable_grad():
-                loss = closure()
 
-        for group in self.param_groups:
-            if group["use_muon"]:
-                _single_device_muon_step(self, group)
-            else:
-                _adam_step(self, group)
-
-        return loss
+class SingleDeviceMuonWithAuxAdam(_BaseMuonWithAuxAdam):
+    _muon_step = staticmethod(_single_device_muon_step)

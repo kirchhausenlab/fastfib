@@ -1,16 +1,3 @@
-"""Progress lines for processes launched by the FastFIB server.
-
-A process reports progress by printing one line to stdout::
-
-    FASTFIB_PROGRESS {"stage": "fit", "done": 412, "total": 928, "fraction": 0.43}
-
-``stage``/``done``/``total`` describe the current step; ``fraction`` (optional) is
-the whole process's completed fraction in [0, 1]. The server sets
-``FASTFIB_PROGRESS_LINES=1`` and reads these lines to show progress and estimate the
-remaining time; they do not appear in the job log. Without that variable,
-:class:`ProgressReporter` prints a readable ``stage: done/total`` line to stderr instead.
-"""
-
 import json
 import os
 import sys
@@ -28,14 +15,6 @@ def progress_line(stage, done, total, fraction=None):
 
 
 class ProgressReporter:
-    """Report progress at most every ``interval`` seconds (``readable_interval`` for the readable
-    form), and always when a step starts or ends.
-
-    ``weights`` optionally maps step names (or their prefixes, matched longest first) to
-    shares of the whole process, in the order the steps run; the reported ``fraction``
-    is then the weighted completed share and never decreases.
-    """
-
     def __init__(self, interval=1.0, weights=None, readable_interval=10.0):
         self.lines = os.environ.get(ENV) == "1"
         self.interval = float(interval if self.lines else readable_interval)
@@ -60,7 +39,6 @@ class ProgressReporter:
         return self._fraction
 
     def __call__(self, stage, done, total, fraction=None):
-        """Report a step; an explicit ``fraction`` of the whole process overrides ``weights``."""
         fraction = self.fraction(stage, done, total) if fraction is None else fraction
         now = time.monotonic()
         if stage != self._stage or done >= total or now - self._last >= self.interval:

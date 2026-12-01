@@ -1,12 +1,3 @@
-"""Standalone TIFF I/O and pooled exports for edge-transition analysis.
-
-Each primary TIFF page is measured by the Fiji-compatible 2D algorithm.
-Optional secondary datasets are measured at the primary coordinates and
-directions without running edge detection again. Every final dataset result is
-restricted to the intersection of edges valid in all configured datasets, then
-those common transitions are pooled for statistics, arrays, and plots.
-"""
-
 from __future__ import annotations
 
 import colorsys
@@ -48,8 +39,6 @@ SECONDARY_LABEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 @dataclass(frozen=True)
 class PlaneAnalysisRecord:
-    """Lightweight quality-control summary for one analyzed TIFF page."""
-
     plane_index: int
     input_path: str
     source_filename: str
@@ -84,8 +73,6 @@ class PlaneAnalysisRecord:
 
 @dataclass(frozen=True)
 class SecondaryPlaneAnalysisRecord:
-    """Quality-control summary for one fixed-geometry secondary plane."""
-
     dataset_label: str
     plane_index: int
     primary_input_path: str
@@ -125,8 +112,6 @@ class SecondaryPlaneAnalysisRecord:
 
 @dataclass(frozen=True)
 class SecondaryAnalysisRecord:
-    """Compact return value for one fixed-geometry secondary dataset."""
-
     dataset_label: str
     input_folder: str
     output_folder: str
@@ -160,8 +145,6 @@ class SecondaryAnalysisRecord:
 
 @dataclass(frozen=True)
 class CombinedAnalysisRecord:
-    """Compact return value for one pooled analysis run."""
-
     output_folder: str
     plane_count: int
     available_plane_count: int
@@ -269,7 +252,6 @@ class _ProfileStatistics:
 
 
 def discover_tiff_files(input_folder: str | Path) -> list[Path]:
-    """Return every .tif/.tiff file directly inside input_folder."""
 
     folder = Path(input_folder).expanduser().resolve()
     if not folder.is_dir():
@@ -304,7 +286,6 @@ def _sample_plane_indices(
     requested_max_planes: int | None,
     random_seed: int,
 ) -> NDArray[np.int64]:
-    """Select a reproducible uniform subset and restore population order."""
 
     if requested_max_planes is None or requested_max_planes >= available_plane_count:
         return np.arange(available_plane_count, dtype=np.int64)
@@ -324,7 +305,6 @@ def read_tiff_plane(
     series_index: int = 0,
     decoder_workers: int | None = None,
 ) -> NDArray[np.generic]:
-    """Read one 2D grayscale TIFF page, matching Fiji's current-slice input."""
 
     input_path = Path(path).expanduser().resolve()
     if page_index < 0 or series_index < 0:
@@ -537,7 +517,6 @@ def _statistic_or_none(
     value: float,
     valid_count: int,
 ) -> float | None:
-    """Avoid presenting the upstream empty-result zero as a measurement."""
 
     return _finite_or_none(value) if valid_count else None
 
@@ -547,7 +526,6 @@ def _float_or_nan(value: float | None) -> float:
 
 
 def _java_stream_mean(values: NDArray[np.float64]) -> float:
-    """Match the compensated sequential mean used by Java DoubleStream."""
 
     compensated_sum = 0.0
     compensation = 0.0
@@ -589,7 +567,7 @@ def _get_pyplot():
 
         matplotlib.use("Agg")
         from matplotlib import pyplot as plt
-    except ImportError as error:  # pragma: no cover - minimal environment only
+    except ImportError as error:
         raise ImportError(
             "Plot export requires matplotlib. Install requirements.txt from the edge_transition folder."
         ) from error
@@ -599,7 +577,6 @@ def _get_pyplot():
 def combine_edge_transition_results(
     results: Sequence[EdgeTransitionResult],
 ) -> EdgeTransitionResult:
-    """Concatenate valid transitions from independently analyzed 2D planes."""
 
     if not results:
         raise ValueError("At least one plane result is required")
@@ -652,8 +629,6 @@ def combine_edge_transition_results(
         selected_edge_count=sum(result.selected_edge_count for result in results),
         analyzed_count=sum(result.analyzed_count for result in results),
         valid_count=valid_count,
-        # There is deliberately no single absolute threshold for a pooled run:
-        # every plane retains its independently calculated Fiji threshold.
         gradient_threshold_absolute=math.nan,
         roi=first.roi,
         source_shape=first.source_shape,
@@ -664,7 +639,6 @@ def _select_result_rows(
     result: EdgeTransitionResult,
     selection_mask: NDArray[np.bool_],
 ) -> EdgeTransitionResult:
-    """Select valid result rows while retaining the plane-level detection counts."""
 
     mask = np.asarray(selection_mask, dtype=np.bool_)
     if mask.ndim != 1 or mask.size != result.valid_count:
@@ -880,7 +854,6 @@ def _secondary_plane_record(
 
 
 def _initialize_worker_process() -> None:
-    """Prevent nested native thread pools from oversubscribing CPU cores."""
 
     for variable in (
         "OMP_NUM_THREADS",
@@ -1085,7 +1058,7 @@ def _run_paired_plane_jobs(
         executor.shutdown(wait=True)
 
     planes = [plane for plane in ordered_planes if plane is not None]
-    if len(planes) != len(jobs):  # pragma: no cover - defensive executor guard
+    if len(planes) != len(jobs):
         raise RuntimeError("Parallel paired analysis did not return every TIFF plane")
     return planes
 
@@ -1373,7 +1346,7 @@ def _save_common_edge_selection(
     if dataset_labels:
         secondary_valid_mask = np.stack(valid_masks, axis=0)
         secondary_error_flags = np.stack(error_flags, axis=0)
-    else:  # pragma: no cover - selection file is only written with secondaries
+    else:
         secondary_valid_mask = np.empty((0, candidate_count), dtype=np.bool_)
         secondary_error_flags = np.empty((0, candidate_count), dtype=np.uint8)
 
@@ -2274,14 +2247,6 @@ def analyze_tiff_files(
     max_planes: int | None = None,
     random_seed: int = 12345,
 ) -> CombinedAnalysisRecord:
-    """Analyze paired datasets, optionally sampling planes after full validation.
-
-    Plane order follows ``input_paths`` and then ``page_indices`` within each
-    TIFF. When it is smaller than the available population, ``max_planes``
-    selects a uniform sample without replacement using ``random_seed``. The
-    selected planes are restored to population order before analysis. The cap
-    does not weaken full-folder filename, page-count, or shape validation.
-    """
 
     pipeline_start = perf_counter()
     timings_seconds: dict[str, float] = {}

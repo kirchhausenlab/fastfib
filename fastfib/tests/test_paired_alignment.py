@@ -1,5 +1,3 @@
-"""Numerical and full-run checks for the paired standalone alignment path."""
-
 import json
 
 import numpy as np
@@ -13,7 +11,6 @@ from fastfib.alignment.numerics import worker_device
 from fastfib.alignment.render import render
 from fastfib.alignment.runner import AlignmentCancelled, _assemble, align_dataset
 
-# The alignment runs on the GPU only; without one these tests cannot run, and say so.
 requires_cuda = pytest.mark.skipif(
     not torch.cuda.is_available(), reason="the alignment requires a CUDA GPU; none is available"
 )
@@ -139,7 +136,6 @@ def test_row_errors_integrate_every_subpixel_position():
                 dense.sum(1) / len(phases) ** 2,
                 rtol=2e-3,
             )
-    # A whole-pixel shift and a half-pixel shift of pure noise have the same expected error.
     noise = [[rng.integers(1, 254, (h, 900)).astype(np.uint8) for _ in range(3)]] * 2
     flat = {name: np.tile([value, value], (h, 1)) for name, value in (("whole", 2.0), ("half", 2.5))}
     sums, _ = row_errors(noise, flat, np.zeros(2), np.ones((h, 900), bool), device)
@@ -261,11 +257,10 @@ def _shifted_stack(folders, slices=3, prefixes=None):
 
 @requires_cuda
 def test_16_bit_input_is_measured_on_its_window_and_rendered_from_the_originals(tmp_path):
-    """257·X as 16-bit with the window 0…254·257 is measured exactly as the 8-bit X."""
     rng = np.random.default_rng(712)
     texture = gaussian_filter(rng.normal(size=(600, 700)), 1)
     image = np.clip(120 + texture * 80, 1, 253).astype(np.uint8)
-    image[300, 300], image[301, 301] = 0, 254  # the window's ends, inside every slice
+    image[300, 300], image[301, 301] = 0, 254
     stacks = {}
     for bits in (8, 16):
         folders = [tmp_path / f"in{bits}" / c for c in ("raw-InLens", "raw-ESB")]
@@ -273,7 +268,7 @@ def test_16_bit_input_is_measured_on_its_window_and_rendered_from_the_originals(
             folder.mkdir(parents=True)
         for i in range(3):
             moved = shift(image, (i * 2, -i * 3), order=0, mode="constant", cval=255)
-            plane = moved if bits == 8 else moved.astype(np.uint16) * 257  # 255 → 65535, no data
+            plane = moved if bits == 8 else moved.astype(np.uint16) * 257
             for folder in folders:
                 tifffile.imwrite(folder / f"{i:05d}.tif", plane)
         stacks[bits] = folders
@@ -309,7 +304,7 @@ def test_even_spacing_rounds_once_from_an_intermediate_with_fractions(tmp_path):
     rng = np.random.default_rng(5)
     n = 40
     volume = gaussian_filter(rng.standard_normal((n, 160, 160)), (1.5, 3, 3))
-    values = 120 + 60 * volume / volume.std() + 0.4  # fractions of a level, as rendering leaves them
+    values = 120 + 60 * volume / volume.std() + 0.4
     values = np.clip(values, 1, 250)
     valid = np.ones(values.shape, bool)
     valid[:, :4] = False
@@ -341,7 +336,6 @@ def test_even_spacing_rounds_once_from_an_intermediate_with_fractions(tmp_path):
     _, written = _even_spacing(tmp_path, run, 2, None, None, {})
     assert written == n
     first = tifffile.imread(sorted((tmp_path / "InLens").glob("*.tif"))[0])
-    # The first even slice is the first aligned slice: its fractions survive into the 16-bit output.
     assert first.dtype == np.uint16
     np.testing.assert_array_equal(first[4:], np.rint(values[0, 4:] * 257).astype(np.uint16))
     assert np.all(first[:4] == 65535)
@@ -351,8 +345,6 @@ def test_even_spacing_copies_a_slice_whose_depth_it_reaches_to_rounding(tmp_path
     from fastfib.alignment.depth import export_even
     from fastfib.alignment.intensity import encode_intermediate
 
-    # The summed depths put the last slice a float rounding past 2 nm: the target 2 nm is then a share
-    # of 1 − 2e-16 from slice 1 to slice 2, and must be a copy of slice 2, not take slice 1's padding.
     depths = [0.0, 1.0, 2.0000000000000004]
     names = [f"{i:05d}.tif" for i in range(3)]
     planes = [np.full((8, 8), 10 * (i + 1), np.uint8) for i in range(3)]
@@ -373,7 +365,6 @@ def test_even_spacing_copies_a_slice_whose_depth_it_reaches_to_rounding(tmp_path
 @requires_cuda
 def test_detectors_are_paired_by_file_order_whatever_their_names(tmp_path):
     folders = [tmp_path / c for c in ("raw-SESI", "raw-ESB")]
-    # Natural order: slice 9 comes before slice 10 although "10" sorts first as text.
     _shifted_stack(folders, prefixes=("SESI-_", "ESB-slice_"))
     for folder, prefix in zip(folders, ("SESI-_", "ESB-slice_")):
         (folder / f"{prefix}00002.tif").rename(folder / f"{prefix}10.tif")
@@ -401,7 +392,6 @@ def test_one_detector_explicit_outputs_and_their_ownership(tmp_path):
     folders = [tmp_path / c for c in ("raw-A", "raw-B")]
     _shifted_stack(folders)
     out = tmp_path / "out"
-    # One detector takes both roles of the method.
     single = align_dataset([folders[0]], tmp_path / "run-single", xy_nm=5, workers=1, outputs={0: out / "A"})
     assert single["exported_tiffs"] == 3 and single["align_with"] == [0]
     rigid = json.loads((tmp_path / "run-single/rigid.json").read_text())["pairs"]
@@ -409,7 +399,6 @@ def test_one_detector_explicit_outputs_and_their_ownership(tmp_path):
     assert (out / "A" / ".fastfib-alignment").is_file()
     assert sorted(p.name for p in (out / "A").glob("*.tif")) == ["00000.tif", "00001.tif", "00002.tif"]
 
-    # Aligned on the primary detector, only the secondary written: the same placement.
     paired = align_dataset(folders, tmp_path / "run-paired", xy_nm=5, workers=1, align_with=[0], outputs={1: out / "B"})
     assert paired["exported_tiffs"] == 3 and not (out / "A_unused").exists()
     assert json.loads((tmp_path / "run-paired/geometry.json").read_text()) == json.loads(
@@ -420,7 +409,6 @@ def test_one_detector_explicit_outputs_and_their_ownership(tmp_path):
             tifffile.imread(out / "B" / f"{i:05d}.tif"), tifffile.imread(out / "A" / f"{i:05d}.tif")
         )
 
-    # A non-empty folder no alignment run wrote is never replaced, and nothing is replaced without consent.
     foreign = tmp_path / "foreign"
     foreign.mkdir()
     (foreign / "other.txt").write_text("foreign")
@@ -486,7 +474,6 @@ def test_steps_can_be_switched_off_and_constants_overridden(tmp_path):
     assert run["remove_lean"] is False and not (tmp_path / "run/lean.json").exists()
     assert json.loads((tmp_path / "run/bands.json").read_text()) == {"passes": []}
     assert json.loads((tmp_path / "run/rigid.json").read_text())["multi_separation"] is False
-    # The overrides end with the run.
     assert runner.VOTE_RADIUS == 8 and runner.SEPARATIONS == (2, 4, 8, 16)
     with pytest.raises(ValueError, match="Unknown alignment setting"):
         align_dataset(folders, tmp_path / "bad", xy_nm=5, constants={"nonsense": 1})
@@ -501,8 +488,6 @@ def test_lean_is_the_slow_drift_and_its_removal_is_recorded(tmp_path):
     slow = np.stack([-0.2 * index + 40 * np.sin(index / 1000), 0.01 * index], 1)
     fast = np.stack([3 * np.sin(index * 2.1), 2 * np.cos(index * 1.7)], 1)
     lean = _lean(slow + fast, LEAN_SLICES)
-    # A straight drift is removed exactly, a slow curve nearly (a local line misses about
-    # width**2 / 2 times its curvature, here 1.8 px), and slice-to-slice jitter is kept.
     straight = np.stack([-0.2 * index, 0.01 * index], 1)
     assert np.allclose(_lean(straight, LEAN_SLICES), straight - straight.mean(0))
     assert np.abs(lean - (slow - slow.mean(0)))[300:-300].max() < 2.5
@@ -670,7 +655,6 @@ def test_grouped_candidate_support_is_exact():
 
     rng = np.random.default_rng(827)
     images = [[rng.integers(1, 254, (280, 400), dtype=np.uint8) for _ in range(2)] for _ in range(2)]
-    # Irregular padding and holes, not just an axis-aligned valid rectangle.
     y, x = np.indices(images[0][0].shape)
     for row in images:
         for a in row:
@@ -745,7 +729,7 @@ def test_private_gpu_sharing_preserves_device_selection(tmp_path, monkeypatch):
     monkeypatch.setenv("CUDA_MPS_PIPE_DIRECTORY", "/external/service")
     with runner._gpu_sharing(tmp_path) as child_env:
         assert child_env == {}
-    assert len(calls) == 2  # Never start or stop a caller-owned service.
+    assert len(calls) == 2
 
 
 @requires_cuda
@@ -791,14 +775,14 @@ def test_joint_solve_bridges_a_wrong_adjacent_shift():
     measurements = []
     for i in range(n - 1):
         shift = truth[i + 1] - truth[i] + rng.normal(0, 0.02, 2)
-        if i in (30, 31):  # a damaged slice 31: both shifts through it are wrong
+        if i in (30, 31):
             shift = shift + [4.0, -3.0] * (1 if i == 30 else 1)
         measurements.append((i, i + 1, shift, [0.02, 0.02]))
     for k, i in _far_pairs(n):
         measurements.append((i, i + k, truth[i + k] - truth[i] + rng.normal(0, 0.02, 2), [0.02, 0.02]))
     positions, residual = _solve_positions(n, measurements)
     chain = np.vstack([np.zeros(2), np.cumsum([m[2] for m in measurements[: n - 1]], 0)])
-    assert np.abs(chain[40:] - truth[40:]).max() > 5  # the chain alone carries the error on
+    assert np.abs(chain[40:] - truth[40:]).max() > 5
     others = np.r_[0:31, 32:n]
     assert np.abs(positions[others] - truth[others]).max() < 0.2
     assert residual[30] > 1 and residual[31] > 1
@@ -810,7 +794,7 @@ def test_band_deviation_sees_one_slice_and_ignores_trend():
     n, bands = 12, 3
     position = np.arange(n)[:, None, None] * np.array([0.3, -0.1]) * np.ones((1, bands, 1))
     odd = np.array([[0.5, 0.0], [0.0, 0.0], [-0.4, 0.2]])
-    position[6] += odd  # one slice stretched against a steady trend
+    position[6] += odd
     shifts = {(i, k): position[i + k] - position[i] for k in range(1, BAND_REACH + 1) for i in range(n - k)}
     deviation = _band_deviations(shifts, n, bands)
     np.testing.assert_allclose(deviation[6], odd, atol=1e-12)
@@ -822,12 +806,12 @@ def test_band_weight_is_the_repeatable_share():
 
     rng = np.random.default_rng(5)
     true = rng.normal(0, 0.3, (4000, 2, 2))
-    true[:, 1] = 0  # second band: nothing but noise
+    true[:, 1] = 0
     a, b = (true + rng.normal(0, 0.2, true.shape) for _ in range(2))
     weights = _band_weights((a + b) / 2, a, b)
     np.testing.assert_allclose(weights[0], 0.09 / (0.09 + 0.02), atol=0.03)
     assert weights[1].max() < 0.05
-    assert not _band_weights(true[:5], true[:5], true[:5]).any()  # too few slices: unsupported
+    assert not _band_weights(true[:5], true[:5], true[:5]).any()
 
 
 def test_vote_is_the_middle_band_whatever_one_band_says():
@@ -840,8 +824,6 @@ def test_vote_is_the_middle_band_whatever_one_band_says():
 
 
 def test_step_thickness_is_recovered_where_the_sample_changes_coarseness():
-    """A random volume, coarse in its first half and fine in its second, cut at uneven depths: the
-    estimated steps follow the true ones and neither half is squeezed."""
     from scipy.ndimage import gaussian_filter
 
     from fastfib.alignment.depth import measure, thickness
@@ -852,7 +834,7 @@ def test_step_thickness_is_recovered_where_the_sample_changes_coarseness():
     depth = np.r_[0.0, np.cumsum(true)]
     planes_fine = int(depth[-1] * fine) + 2
 
-    def texture(size):  # the same grain in every direction, in px and in nominal steps
+    def texture(size):
         noise = rng.standard_normal((planes_fine, 96, 96)).astype(np.float32)
         out = gaussian_filter(noise, (size * fine, size, size))
         return out / out.std()
@@ -868,7 +850,6 @@ def test_step_thickness_is_recovered_where_the_sample_changes_coarseness():
     along = np.array([[r[0] for r in rows]] * 2)
     sideways = np.array([[r[1] for r in rows]] * 2)
     steps = thickness(along, sideways, depth[-1], lags, np.array(shifts, float))["both"]
-    # One detector: its own steps are the ones used.
     single = thickness(along[:1], sideways[:1], depth[-1], lags, np.array(shifts, float), ("A",))
     np.testing.assert_array_equal(single["both"], single["A"])
     assert abs(steps.sum() - depth[-1]) < 1e-6 and steps.min() > 0
@@ -877,7 +858,6 @@ def test_step_thickness_is_recovered_where_the_sample_changes_coarseness():
     half = (n - 1) // 2
     assert abs(steps[:half].sum() / true[:half].sum() - 1) < 0.1
 
-    # two pictures in a row with their contrast lost are bad pictures, not a thick step
     from fastfib.alignment.depth import SUSPECT, damaged_slices
 
     spoiled = planes.copy()
@@ -892,7 +872,6 @@ def test_step_thickness_is_recovered_where_the_sample_changes_coarseness():
 
 
 def test_keep_clipped_lets_speckled_slices_be_compared():
-    """Scattered clipped pixels (here 10%, as in 555 ESB) empty the default proposal mask."""
     from fastfib.alignment.algorithm import multiscale_proposals
 
     rng = np.random.default_rng(555)
@@ -962,7 +941,6 @@ def test_command_settings_and_output_names(tmp_path, monkeypatch):
 
     monkeypatch.setattr(align, "align_dataset", fake)
     base = ["--xy-nm", "5", "--output", str(tmp_path / "run"), "--no-report"]
-    # Two input folders of the same name: the written stacks are named by role instead.
     same = ["--primary", str(tmp_path / "a" / "InLens"), "--secondary", str(tmp_path / "b" / "InLens")]
     assert align.main(same + base + ["--setting", "vote_radius=6"]) == 0
     assert calls[-1]["outputs"] == {0: tmp_path / "run" / "primary", 1: tmp_path / "run" / "secondary"}
@@ -975,7 +953,6 @@ def test_command_settings_and_output_names(tmp_path, monkeypatch):
         0: tmp_path / "run" / "InLens_unspaced",
         1: tmp_path / "run" / "ESB_unspaced",
     }
-    # Given output folders are kept even when their names are the same.
     given = ["--output-primary", str(tmp_path / "x" / "out"), "--output-secondary", str(tmp_path / "y" / "out")]
     assert align.main(same + base + given + ["--no-even"]) == 0
     assert calls[-1]["outputs"] == {0: tmp_path / "x" / "out", 1: tmp_path / "y" / "out"}

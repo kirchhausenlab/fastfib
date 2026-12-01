@@ -20,7 +20,6 @@ class ServerCliTests(unittest.TestCase):
         self.assertEqual(kwargs["host"], "127.0.0.1")
         self.assertEqual(kwargs["port"], 9001)
         self.assertTrue(kwargs["reload"])
-        # Forwarded headers are trusted from this computer only, uvicorn's default.
         self.assertNotIn("forwarded_allow_ips", kwargs)
 
     def test_the_server_listens_on_this_computer_only_unless_told_otherwise(self) -> None:

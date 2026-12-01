@@ -1,11 +1,3 @@
-"""Patch proposals of a slice pair: fixed square patches matched within a search radius.
-
-Corresponding patches of the two slices give NCC score surfaces over every whole-pixel movement
-within the radius; their mean loss is minimized with a 3x3 quadratic fractional fit. Where the
-patches suggest different movements above and below some row, both plates are kept as candidates,
-and ``choose_neighbor_context`` picks among them with the outer neighbours.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -100,7 +92,6 @@ def validate_planes(reference: np.ndarray, moving: np.ndarray) -> None:
 
 
 def patch_response(a: np.ndarray, b: np.ndarray, radius: int) -> tuple[np.ndarray | None, str | None]:
-    """One NCC call inside two fixed windows; no read outside either window."""
     validate_planes(a, b)
     if a.shape[0] != a.shape[1] or not isinstance(radius, int) or radius < 1:
         raise ValueError("Square windows and a positive integer movement limit required")
@@ -113,7 +104,6 @@ def patch_response(a: np.ndarray, b: np.ndarray, radius: int) -> tuple[np.ndarra
     core = a[radius : p - radius, radius : p - radius]
     if np.ptp(core) == 0:
         return None, "constant_reference_core"
-    # Exact uint8 extrema avoid both low-contrast thresholds and moment cancellation.
     kernel = np.ones((k, k), np.uint8)
     low = cv2.erode(b, kernel, anchor=(0, 0), borderType=cv2.BORDER_CONSTANT, borderValue=255)
     high = cv2.dilate(b, kernel, anchor=(0, 0), borderType=cv2.BORDER_CONSTANT, borderValue=0)
@@ -139,7 +129,6 @@ def build_evidence(
     xy_nm: float,
     config: Config = Config(),
 ) -> Evidence:
-    """Score surfaces of the patches of a grid from the top left corner, one patch apart."""
     validate_planes(reference, moving)
     geometry = config.geometry(xy_nm)
     p, r, width = geometry["patch_px"], geometry["radius_px"], geometry["surface_width"]
@@ -167,7 +156,6 @@ def build_evidence(
 
 
 def aggregate_cost(surfaces: np.ndarray) -> np.ndarray:
-    """Mean over the patches of each patch's loss from its own peak score, at every movement."""
     if surfaces.ndim != 3 or not len(surfaces) or not np.isfinite(surfaces).all():
         raise ValueError("Finite, nonempty per-patch score surfaces required")
     peaks = surfaces.max(axis=(1, 2))[:, None, None]
@@ -224,8 +212,6 @@ def _choice(
         return base, cost
     second = tuple(map(int, np.unravel_index(np.argmin(competitor), competitor.shape)))
     second_fitted, second_fit = refine_minimum(cost, second)
-    # The competing point is selected outside the winning neighborhood. A wide
-    # local fit may slide back into the same peak; that is not another movement.
     if np.max(np.abs(second_fitted - fitted)) <= tolerance:
         second_fitted = np.asarray(second, dtype=float)
         second_fit = dict(
@@ -345,7 +331,6 @@ def _set_selected(result: dict, index: int, source: str) -> None:
 
 
 def analyze_evidence(evidence: Evidence, config: Config = Config()) -> dict:
-    """The movement of the mean loss of all patches, with its upper and lower plates when they differ."""
     ids = np.arange(len(evidence.surfaces))
     choice, cost = _choice(evidence, ids, config, config.min_tiles, True)
     result = dict(
@@ -403,7 +388,6 @@ def choose_neighbor_context(
     xy_nm: float,
     config: Config = Config(),
 ) -> tuple[list[dict], list[dict]]:
-    """Choose existing credible alternatives, never synthesize bypass/fallback shifts."""
     chosen, records, locked = copy.deepcopy(pairs), [], set()
     possible = {
         center for i, pair in enumerate(pairs) if pair["split"] for center in (i, i + 1) if 0 < center < len(pairs)

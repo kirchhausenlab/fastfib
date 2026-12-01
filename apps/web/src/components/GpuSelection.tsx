@@ -19,7 +19,6 @@ type GpuStatus = {
   error?: string;
 };
 
-/** The GPU indices typed as "0,1" (commas or spaces), or why they cannot be used. */
 export function parseGpuInput(value: string): number[] | string {
   const parts = value
     .split(/[,\s]+/)
@@ -35,7 +34,6 @@ export function parseGpuInput(value: string): number[] | string {
 
 type GpuStatusState = { loading: boolean; error: string | null; data: GpuStatus | null; updatedAt: Date | null };
 
-/** The server's GPUs; ``refresh`` reloads them and returns the new status (null on failure). */
 export function useGpuStatus() {
   const [status, setStatus] = useState<GpuStatusState>({ loading: false, error: null, data: null, updatedAt: null });
   const refresh = useCallback(async (): Promise<GpuStatus | null> => {
@@ -56,10 +54,6 @@ export function useGpuStatus() {
   return { status, refresh };
 }
 
-/**
- * The GPUs chosen for a job, as typed ("0,1"). ``refresh`` reloads the server's GPUs and, while nothing
- * is chosen, chooses every one of them.
- */
 export function useGpuInput() {
   const { status, refresh: loadGpus } = useGpuStatus();
   const [value, setValue] = useState("");
@@ -71,7 +65,6 @@ export function useGpuInput() {
   return { status, value, setValue, refresh };
 }
 
-/** One checkbox per GPU the server reports, or an index list when it reports none. */
 export default function GpuSelection({
   status,
   value,
@@ -84,10 +77,8 @@ export default function GpuSelection({
   status: GpuStatusState;
   value: string;
   onChange: (value: string) => void;
-  /** Ask the server for its GPUs again, offered when that failed. */
   onRetry: () => void;
   disabled?: boolean;
-  /** Names the job in the explanations, such as "denoise job". */
   jobLabel: string;
   label?: string;
 }) {

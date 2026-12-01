@@ -1,7 +1,6 @@
 import type { DenoiseDimension } from "../../api/denoise";
 import type { PretrainSettings } from "../../api/pretrain";
 
-/** Number fields as typed (strings), switches as booleans; see ``toSettings``. */
 export type PretrainForm = {
   baseSteps: string;
   deblurSteps: string;
@@ -22,10 +21,8 @@ export type PretrainForm = {
   mixedPrecision: boolean;
 };
 
-/** A training stage needs at least this many steps (as the server checks). */
 export const MIN_STAGE_STEPS = 1000;
 
-/** The model folder's name until the user edits it. */
 export function defaultModelName(dimension: DenoiseDimension): string {
   return `pretrained_${dimension}`;
 }
@@ -53,7 +50,6 @@ export function formFromSettings(settings: PretrainSettings): PretrainForm {
   };
 }
 
-/** The settings under "Advanced options" (everything but the step counts). */
 const ADVANCED_KEYS = [
   "learningRate",
   "warmupSteps",
@@ -72,12 +68,10 @@ const ADVANCED_KEYS = [
   "mixedPrecision",
 ] as const;
 
-/** How many advanced settings differ from the recipe. */
 export function changedAdvancedSettings(form: PretrainForm, defaults: PretrainForm): number {
   return ADVANCED_KEYS.filter((key) => JSON.stringify(form[key]) !== JSON.stringify(defaults[key])).length;
 }
 
-/** ``form`` with the advanced settings of ``defaults`` (the step counts are kept). */
 export function withDefaultAdvanced(form: PretrainForm, defaults: PretrainForm): PretrainForm {
   const next = { ...form };
   for (const key of ADVANCED_KEYS) (next as Record<string, unknown>)[key] = defaults[key];
@@ -104,10 +98,6 @@ function number(
   return parsed;
 }
 
-/**
- * The settings to send, or the first problem. Only the stages that run are checked for their steps;
- * the deblur sigma ramp must be shorter than the deblur training, the warmup shorter than every stage.
- */
 export function toSettings(
   form: PretrainForm,
   { dimension, base, deblur }: { dimension: DenoiseDimension; base: boolean; deblur: boolean },

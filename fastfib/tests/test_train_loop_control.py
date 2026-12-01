@@ -64,7 +64,7 @@ class _RecordingScaler:
     def state_dict(self):
         return {}
 
-    def load_state_dict(self, state_dict):  # pragma: no cover - unused
+    def load_state_dict(self, state_dict):
         _ = state_dict
 
 
@@ -216,7 +216,7 @@ class TrainLoopControlTests(unittest.TestCase):
             train_dir.mkdir()
             task = self._build_task(train_dir, halt_steps=3, total_steps=8)
             task.save_model(step=3)
-            (train_dir / "last.pt").unlink()  # a numbered save is no stand-in for the requested one
+            (train_dir / "last.pt").unlink()
             task.train_cfg.load_ckpt = str(train_dir / "last.pt")
             with self.assertRaisesRegex(FileNotFoundError, "Checkpoint to resume from not found"):
                 task.load_or_initialize_training_state()
@@ -347,7 +347,6 @@ class TrainLoopControlTests(unittest.TestCase):
                 save_freq=2,
                 num_batches=4,
             )
-            # Batch 2 produces NaN loss; save_freq=2 runs before print_freq=10.
             task.train_loader[1]["collated_input"].fill_(float("nan"))
 
             with self.assertRaises(NonFiniteTrainingError):

@@ -1,10 +1,3 @@
-"""Method constants of the alignment (``fastfib.alignment.settings``), read in the FastFIB environment.
-
-The server does not import the processing package; it asks the configured FastFIB Python for the
-constants (names, kinds, validated defaults, descriptions) and for the check of overridden values,
-so both come from the same code the alignment runs.
-"""
-
 from __future__ import annotations
 
 import functools
@@ -50,13 +43,11 @@ def _run(code: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
 
 
 def settings_spec() -> tuple[dict[str, Any], ...]:
-    """Every overridable constant: name, kind ("int", "float", "ints"), validated default, description."""
     return _settings_spec(fastfib_env.python_executable())
 
 
 @functools.lru_cache(maxsize=4)
 def _settings_spec(_python: str) -> tuple[dict[str, Any], ...]:
-    # Cached per interpreter: the constants are those of the code that Python runs.
     result = _run(_SPEC)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip().splitlines()
@@ -65,7 +56,6 @@ def _settings_spec(_python: str) -> tuple[dict[str, Any], ...]:
 
 
 def check_settings(values: dict[str, Any], reject: Callable[[str], Exception]) -> dict[str, Any]:
-    """Return the overrides that differ from the defaults, after the alignment's own check."""
     spec = {item["name"]: item for item in settings_spec()}
     unknown = sorted(set(values) - set(spec))
     if unknown:
@@ -82,6 +72,5 @@ def check_settings(values: dict[str, Any], reject: Callable[[str], Exception]) -
 
 
 def setting_argument(name: str, value: Any) -> str:
-    """``--setting`` value of the alignment command."""
     text = ",".join(str(int(v)) for v in value) if isinstance(value, list) else repr(value)
     return f"{name}={text}"

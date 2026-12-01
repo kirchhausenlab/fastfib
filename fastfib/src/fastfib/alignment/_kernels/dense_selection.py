@@ -1,13 +1,3 @@
-"""Rigid selection on all common pixels, with local Lanczos refinement of the ordinary shift.
-
-``full_selection`` scores every integer candidate with the exact NCC over all pixels common to
-the candidates (circular FFT correlations; every scored offset has valid, non-wrapped
-support, so this equals direct finite-image scoring). ``ordinary_selection`` then refines the
-chosen integer shift from the 7x7 neighbourhood of scores with a Lanczos-3 surface and finishes
-on the lowest every-pixel error. A signal-presence check on sampled regions follows; it is not an
-independent test, because all pixels contribute to the selection.
-"""
-
 import cv2
 import numpy as np
 from scipy.fft import next_fast_len
@@ -35,12 +25,11 @@ def common_mask(images, centers):
     return valid
 
 
-_MOVING = {}  # the last moving image matched and its two transforms
-_ON_DEVICE = {}  # id(image) -> (image, device, its bytes on the device): the last few images
+_MOVING = {}
+_ON_DEVICE = {}
 
 
 def on_device(image, device):
-    """The image's bytes on the device, sent once while the same array is being matched."""
     import torch
 
     known = _ON_DEVICE.get(id(image))
@@ -55,7 +44,6 @@ def on_device(image, device):
 
 
 def _ncc(images, candidates, mask, device):
-    """Exact NCC of every candidate shift on the pixels of ``mask``: values[channel, candidate]."""
     import torch
 
     cv2.setNumThreads(1)
@@ -68,7 +56,6 @@ def _ncc_on_device(torch, images, candidates, mask, device):
     shape = tuple(next_fast_len(v) for v in mask.shape)
 
     def array(x):
-        # Upload the bytes and convert on the device: the same numbers, without a float64 copy on the CPU.
         return on_device(x, device).to(torch.float64)
 
     def fft(x):
@@ -86,12 +73,9 @@ def _ncc_on_device(torch, images, candidates, mask, device):
     mf = fft(m)
     scores = []
     for a, b in images:
-        # Centering changes neither NCC nor its argmax; improves moment arithmetic.
         av = array(a)
         ac = (av - av[m.bool()].mean()) * m
         af = fft(ac)
-        # The moving image's transforms do not depend on the mask: the matches of one crop on
-        # different pixels (whole, and its two halves) share them.
         known = _MOVING.get("key")
         if known is not None and known[0] is b and known[1:] == (shape, str(device)):
             bf, b2f = _MOVING["value"]
@@ -106,7 +90,6 @@ def _ncc_on_device(torch, images, candidates, mask, device):
         squared = correlate(mf, b2f)
         variance = squared - total * total / n
         values = numerator / torch.sqrt((ac * ac).sum() * variance)
-        # One transfer brings the scores and the smallest variance.
         back = torch.cat([values, variance.min()[None]]).cpu().numpy()
         if back[-1] <= 0:
             raise InsufficientSupport("Constant moving samples for a candidate")
@@ -118,7 +101,6 @@ def _ncc_on_device(torch, images, candidates, mask, device):
 
 
 def score(images, centers, device):
-    """NCC of every integer candidate within 3 px of the centers, on all common pixels."""
     candidates = candidate_grid(centers, 3)
     mask = common_mask(images, centers)
     n = int(mask.sum())
@@ -142,14 +124,6 @@ def score(images, centers, device):
 
 
 def direct_shift(images, center, radius=12, device=None, pixels=None):
-    """Shift between two slices that need not be adjacent, searched within ``radius`` px of ``center``.
-
-    Every whole-pixel shift in the box is scored by InLens NCC on the pixels common to all of them;
-    the best is refined like an adjacent pair (Lanczos, then lowest error). Unresolved when the best
-    lies within 3 px of the edge of the box or the common support is too small. ``pixels`` (bool
-    image) restricts the match to a subset of the pixels, for repeatability measurements. A failure of
-    the lowest-error step keeps the Lanczos shift; it is recorded and counted as a warning.
-    """
     device = worker_device() if device is None else device
     base = np.rint(np.asarray(center, float)).astype(int)
     masks = [[valid_mask(a) for a in row] for row in images]
@@ -191,7 +165,6 @@ def direct_shift(images, center, radius=12, device=None, pixels=None):
 
 
 def lanczos_peak(values):
-    """Fractional peak of a (2r+1)x(2r+1) score neighbourhood on a Lanczos-r surface, or None at its boundary."""
     values = np.asarray(values, float)
     radius = values.shape[0] // 2
     if values.shape != (2 * radius + 1, 2 * radius + 1) or not np.isfinite(values).all():
@@ -227,7 +200,6 @@ def _same_candidates(expected, actual):
 
 
 def full_selection(images, candidates, channel, seed, per_region, support_centers):
-    """All-pixel selection of the shift on ``channel`` (0: score role, 1: fit role); (record, support)."""
     results, scored, values, mask = score(images, support_centers, worker_device())
     _same_candidates(candidates, scored)
     result = results[channel]
@@ -256,8 +228,6 @@ def full_selection(images, candidates, channel, seed, per_region, support_center
 
 
 def ordinary_selection(images, candidates, seed, per_region, support_centers):
-    """The ordinary (adjacent-pair) shift: all-pixel selection on the score role, then local Lanczos
-    refinement and the lowest every-pixel error; (record, support)."""
     record, support = full_selection(images, candidates, 0, seed, per_region, support_centers)
     center = np.array(record["integer_shift_yx"])
     _, local_candidates, values, mask = score(images, [center.tolist()], worker_device())
@@ -267,15 +237,12 @@ def ordinary_selection(images, candidates, seed, per_region, support_centers):
     )
     offset, fit = lanczos_peak(values[0].reshape(7, 7))
     shift = center + offset if offset is not None else np.array(record["proposed_shift_yx"])
-    # The Lanczos peak of the scores can sit a few tenths of a pixel from the shift with the lowest
-    # error, and such offsets add up along the stack: finish on the error itself.
     lanczos = shift
     try:
         shift, lowest = lowest_error_shift(images, lanczos)
     except ValueError as error:
         warn("lowest_error_failed")
         lowest = dict(reason=str(error))
-    # Recheck signal at the new movement: the presence guard, not an independent validation.
     mean, pools, signal, _ = _signal(images, candidates, seed, per_region, support_centers, shift)
     accepted = bool(signal[0])
     record.update(
@@ -300,14 +267,6 @@ def ordinary_selection(images, candidates, seed, per_region, support_centers):
 
 
 class PairError:
-    """Every-pixel InLens error of a slice pair as a function of the rigid shift, near a starting shift.
-
-    The error of one pixel is integrated over every sub-pixel position with both images bilinearly
-    interpolated (as ``row_errors``), on one fixed set of pixels for every shift within ``REACH`` of the
-    start, so that errors at different shifts are comparable. ``images`` is [[earlier, later], ...];
-    the shift is the later slice's position minus the earlier one's.
-    """
-
     REACH = 1.25
 
     def __init__(self, images, start, device, pixels=None, masks=None):
@@ -325,7 +284,7 @@ class PairError:
             masks = [[valid_mask(a) for a in row] for row in images]
         ok = [masks[0][k] & masks[1][k] for k in (0, 1)]
         cell = ok[1][:-1, :-1] & ok[1][1:, :-1] & ok[1][:-1, 1:] & ok[1][1:, 1:]
-        reach = erode_mask(ok[0], 7)  # every tap of every shift within REACH of the start
+        reach = erode_mask(ok[0], 7)
         use = np.zeros((h, w), bool)
         use[m : h - m, m : w - m] = (
             cell[m : h - m, m : w - m] & reach[m + base[0] : h - m + base[0], m + base[1] : w - m + base[1]]
@@ -341,11 +300,9 @@ class PairError:
         self.shape = (h, w)
         self._grams = {}
 
-    BLOCK_BYTES = 256 << 20  # device memory of one piece of the images while the sums are formed
+    BLOCK_BYTES = 256 << 20
 
     def _sums(self, offsets):
-        """Sums over the fixed pixels of every product of two of these images: the earlier slice at
-        each whole-pixel offset of ``offsets`` and the later one at (0, 0), (0, 1), (1, 0), (1, 1)."""
         torch = self.torch
         h, w = self.shape
         m = self.margin
@@ -357,7 +314,6 @@ class PairError:
             stack = torch.stack(
                 [image[m + dy + r : m + dy + min(r + step, rows), m + dx : w - m + dx] for image, dy, dx in taps]
             ).to(torch.float64)
-            # A common offset cancels in the difference (both sets of weights sum to one).
             stack -= 128.0
             stack *= self.use[r : r + step]
             stack = stack.flatten(1)
@@ -365,9 +321,6 @@ class PairError:
         return total.cpu().numpy()
 
     def _gram(self, iy, ix):
-        """The sums of products of the eight images one cell uses: the earlier slice at whole-pixel
-        offsets (iy, ix) + {0, 1}^2 and the later one at {0, 1}^2. The cells a scan normally visits
-        (three by three around the start) are formed together in one pass over the pixels."""
         key = (iy, ix)
         if key not in self._grams and not self._grams:
             first = np.floor(self.start - 0.6).astype(int)
@@ -399,9 +352,6 @@ class PairError:
                 ]
                 weights += [width / 2, width / 2]
             axes.append((nodes, weights, s))
-        # The squared difference at one sub-pixel position is a quadratic form of the eight
-        # interpolation weights in the sums of products of the images: the same integral as adding
-        # the squared difference image by image, without passing over the pixels for every shift.
         total = 0.0
         for u, wu in zip(axes[0][0], axes[0][1]):
             if wu == 0:
@@ -430,12 +380,6 @@ class PairError:
 
 
 def lowest_error_shift(images, start, device=None, pixels=None, masks=None):
-    """The rigid shift near ``start`` with the lowest every-pixel InLens error.
-
-    Y is scanned in 0.1-px steps within 0.6 px, then X from the best Y, each finished with a parabola
-    through the minimum and its neighbours; a minimum on the edge of a scan moves the scan once.
-    Returns (shift, detail).
-    """
     device = worker_device() if device is None else device
     with gpu_slot(device, images[0][0].size):
         return _lowest_error_shift(PairError(images, start, device, pixels, masks), start)
@@ -456,7 +400,7 @@ def _lowest_error_shift(error, start):
                 break
             best = best + step * scan[j]
     last = error(best)
-    if last > first:  # never accept a shift that measures worse than the starting one
+    if last > first:
         return np.asarray(start, float).copy(), dict(start_error=first, error=first, moved_px=[0.0, 0.0])
     return best, dict(
         start_error=first,

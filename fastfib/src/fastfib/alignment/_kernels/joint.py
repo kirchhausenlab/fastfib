@@ -1,5 +1,3 @@
-"""Rigid shift between the two outer slices of a triplet, chosen on the fit role (ESB)."""
-
 import numpy as np
 
 
@@ -10,13 +8,6 @@ from .dense_selection import full_selection
 
 
 def outer_shift(images, xy_nm):
-    """Shift of the next slice against the previous one of ``images`` [role][previous, middle, next].
-
-    Candidates are within 3 px of zero and of every patch's best whole-pixel match in either role;
-    the shift is selected on all common pixels of the fit role. When the chosen candidate lies on
-    the edge of the candidates, it becomes a center too and the selection is repeated (at most four
-    times). Raises ValueError when the shift has no supported signal.
-    """
     centers = [[0, 0]]
     pair = [[p[0], p[2]] for p in images]
     for a, b in pair:

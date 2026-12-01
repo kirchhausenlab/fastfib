@@ -1,5 +1,3 @@
-"""Refinement of a rigid proposal on band-pass images sampled every 8 px (one of the proposals)."""
-
 from ..numerics import erode_mask
 
 import numpy as np
@@ -9,8 +7,6 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 
 
 def prepare(a, keep_clipped):
-    """(band-pass image, usable pixels): usable pixels are 12 px or more from padding (255) and,
-    unless ``keep_clipped``, from clipped pixels (<=1 or >=254)."""
     data = a != 255 if keep_clipped else (a > 1) & (a < 254)
     a = a.astype(np.float32)
     valid = erode_mask(data, size=25)
@@ -19,11 +15,6 @@ def prepare(a, keep_clipped):
 
 
 def refine(a, am, b, bm, initial, keep_clipped):
-    """(refined shift, NCC at zero shift, NCC at the refined shift) near ``initial`` and zero.
-
-    The best whole-pixel shift within 3 px of either, with a parabola per axis; the sub-pixel
-    shift is kept only if it scores at least as well. ``keep_clipped`` only words the error.
-    """
     rule = "padding (255)" if keep_clipped else "padding or clipped (intensity <=1 or >=254)"
     ys, xs = np.nonzero(am[::8, ::8])
     ys = ys * 8

@@ -21,7 +21,6 @@ export async function validateDenoiseDatasets(
           primary_dir: pair.primaryDir,
           secondary_dir: pair.secondaryDir || null,
         })),
-        // Denoise reads uint8 only; validation says so for other types.
         consumer: "denoise",
       },
       signal: options?.signal,
@@ -29,16 +28,13 @@ export async function validateDenoiseDatasets(
   );
 }
 
-/** What a checkpoint is, from the record it carries. */
 export type DenoiseCheckpointInfo = {
   path: string;
   kind: "base" | "deblur";
   dimension: DenoiseDimension;
-  /** The deblur model's sigma_max per axis; null for a base model. */
   sigmaMax: number[] | null;
 };
 
-/** The run settings of the Denoise template of a 2D or 3D model: what the page starts from. */
 export type DenoiseDefaults = {
   baseFinetuneBatchSize: number;
   baseFinetuneIterations: number;
@@ -72,7 +68,6 @@ export async function getDenoiseDefaults(
   };
 }
 
-/** A bundled model. Its name ("1 nm") and direction are labels; sigmaMax is its deblur model's. */
 export type BundledDenoiseModel = {
   id: string;
   label: string;
@@ -80,7 +75,6 @@ export type BundledDenoiseModel = {
   name: string;
   direction: "se-bse" | "bse-se";
   sigmaMax: number[] | null;
-  /** Why the model cannot be used (missing file, no record), or null. */
   error: string | null;
 };
 
@@ -101,29 +95,23 @@ export async function inspectDenoiseCheckpoint(
       { body: { path }, signal: options?.signal },
     );
   } catch (error) {
-    // The server's reason (not a readable checkpoint, no record) is the whole message.
     if (error instanceof HttpError && error.detail) throw new Error(error.detail, { cause: error });
     throw error;
   }
 }
 
-/** Queue a Denoise job; a ConflictsError<DenoiseConflict> asks to confirm replacing outputs. */
 export async function startDenoiseJob(payload: {
   saveDir: string;
   pairs: Array<{
     primaryDir: string;
-    /** Absent: denoise with an existing model only (no fine-tuning). */
     secondaryDir?: string;
     outputName: string;
   }>;
   modelSource: DenoiseModelSource;
-  /** The bundled model's id (model source "bundled"). */
   bundledModel?: string;
-  /** The checkpoint file (model source "saved"). */
   checkpointPath?: string;
   finetune: boolean;
   deblur: boolean;
-  /** Inference sigma per axis (Z, Y, X in 3D; Y, X in 2D), in voxels; at most the model's sigma_max. */
   deblurStrength?: number[];
   outputBits: 8 | 16;
   compress: boolean;
@@ -135,7 +123,6 @@ export async function startDenoiseJob(payload: {
   deblurFinetuneIterations: number;
   inferenceBatchSize: number;
   inferenceQuantiles: [number, number];
-  /** Delete the prepared data (the record's denoise/dataset/) once every output is written. */
   deleteDataset: boolean;
   overwrite: boolean;
 }): Promise<void> {

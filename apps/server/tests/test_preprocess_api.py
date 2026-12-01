@@ -275,7 +275,7 @@ class PreprocessEndpointsTests(unittest.TestCase):
                 return None
 
         class FakeContext:
-            def Pool(self, **kwargs):  # noqa: N802
+            def Pool(self, **kwargs):
                 return FakePool(**kwargs)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -295,7 +295,7 @@ class PreprocessEndpointsTests(unittest.TestCase):
         self.assertEqual(job.source, "reduced")
         self.assertTrue(job.approximate)
         self.assertEqual(job.safety_margin_reduced_px, 2)
-        self.assertEqual(job.runs[0]["x0"], 20)  # type: ignore[index]
+        self.assertEqual(job.runs[0]["x0"], 20)
 
 
 if __name__ == "__main__":

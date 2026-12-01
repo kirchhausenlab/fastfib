@@ -1,10 +1,3 @@
-"""Smooth row path through per-strip score surfaces: a grid start refined by SLSQP on splines.
-
-Each strip's surface is a cubic spline; the objective rewards scores above 0.1 (a soft hinge) and
-penalizes the change and the bending of the displacement between strips. Rows keep their order
-(the vertical mapping may shrink a strip spacing to 5 % but not fold it).
-"""
-
 import numpy as np
 
 from ..numerics import CachedSpline as RectBivariateSpline
@@ -17,11 +10,6 @@ from .grid import optimize, optimize_fast
 
 
 def solve(scores, centers, radius, change_cost=0.03, bend_cost=0.1, screening=False):
-    """(per-strip YX displacement [n, 2], optimizer record) of the path through ``scores``.
-
-    The start is the exact grid program (``grid.optimize``); when ``screening``, its faster
-    equivalent (``grid.optimize_fast``), which may break ties differently.
-    """
     axis = np.arange(-radius, radius + 1, dtype=float)
     splines = [RectBivariateSpline(axis, axis, row, kx=3, ky=3) for row in scores]
     start = np.maximum(scores - 0.1, 0)
@@ -55,7 +43,6 @@ def solve(scores, centers, radius, change_cost=0.03, bend_cost=0.1, screening=Fa
         grad[1:] += dv
         return float(result), grad.ravel()
 
-    # Keep both finite-difference samples inside the spline's fitted domain.
     point = np.clip(initial.ravel() + 0.123, -radius + 1e-3, radius - 1e-3)
     _, g = objective(point)
     check_indices = sorted({min(10, len(point) - 1), len(point) // 2, max(0, len(point) - 10)})

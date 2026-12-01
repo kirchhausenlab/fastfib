@@ -1,16 +1,22 @@
-import os
-import sys
-import json
-import math
 import fcntl
 import hashlib
-import torch
-import numpy as np
-
+import itertools
+import json
+import math
+import os
+import sys
 from pathlib import Path
 from time import perf_counter
+
+import numpy as np
+import torch
 from omegaconf import OmegaConf
 
+from fastfib.data.dataset import get_dataloader
+from fastfib.data.prepared import read_volume_metadata, volume_metadata_name
+from fastfib.data.utils import get_valid_coords, save_data
+from fastfib.ddp.utils import cleanup, dict_gather, set_DDP, set_global_seed, set_torch_backends, sync_nodes
+from fastfib.logging.logging import logger_info, set_logger
 from fastfib.models.models import get_base_model, get_deblur_model, get_input_memory_format
 from fastfib.models.record import read_record, require_ndim
 from fastfib.models.utils import (
@@ -18,27 +24,19 @@ from fastfib.models.utils import (
     load_base_weights_only_ckpt,
     load_deblur_ckpt,
     map_location_for_device,
+    to_device_tensor,
 )
-from fastfib.ddp.utils import set_DDP, sync_nodes, cleanup, set_global_seed, set_torch_backends, dict_gather
-from fastfib.data.dataset import get_dataloader
-from fastfib.data.prepared import read_volume_metadata, volume_metadata_name
-from fastfib.data.utils import save_data, get_valid_coords
-from fastfib.logging.logging import logger_info, set_logger
 from fastfib.outputs import OutputNotReplaceable, replace_problem
 from fastfib.progress import ProgressReporter
+from fastfib.run.megacache import TaskMegaCache
 from fastfib.utils.utils import (
     get_args,
-    get_effective_inference_sigma,
     get_effective_inference_quantiles,
+    get_effective_inference_sigma,
     get_model_ndim,
     parse_config,
     remove_file,
     setup_run,
-)
-from fastfib.run.megacache import (
-    initialize_task_megacache,
-    maybe_load_task_megacache,
-    save_task_megacache,
 )
 
 
@@ -50,13 +48,18 @@ def create_memmap(filename, shape, dtype):
         os.fsync(f.fileno())
 
 
+def _as_int_list(values) -> list[int]:
+    if isinstance(values, torch.Tensor):
+        values = values.tolist()
+    return [int(v) for v in values]
+
+
 class Inference:
     def __init__(self, cfg):
         self.cfg = cfg
         self.model_ndim = get_model_ndim(cfg)
         self.inference_sigma_values = get_effective_inference_sigma(self.cfg)
         self.inference_uses_base = all(float(value) == 0.0 for value in self.inference_sigma_values)
-        # The model is what its checkpoint records; the deblur strength must stay within its sigma_max.
         self.record = read_record(self.cfg.inference.load_ckpt)
         require_ndim(self.record, self.model_ndim, self.cfg.inference.load_ckpt)
         if not self.inference_uses_base:
@@ -83,15 +86,13 @@ class Inference:
         self.output_dtype = np.float16 if self.model_section.mixed_precision else np.float32
 
         self.init_session()
-
         self.init_model()
         self.init_megacache(mode="inference")
-
         self.init_dataloader()
 
-        self.overlap = torch.tensor(self.cfg.data.patch_overlap, device=self.device)
-        self.patch_shape = torch.tensor(self.metadata["patch_shape"], device=self.device)
-        self.extra_pad = self.cfg.data.patch_extra_pad
+        self.overlap = [int(v) for v in self.cfg.data.patch_overlap]
+        self.patch_shape = [int(v) for v in self.metadata["patch_shape"]]
+        self.extra_pad = [int(v) for v in self.cfg.data.patch_extra_pad]
 
     def log(self, message):
         return logger_info(message, self.rank)
@@ -113,34 +114,22 @@ class Inference:
         raise ValueError("Deblur inference requires either train_deblur or finetune.deblur section.")
 
     def _to_device_tensor(self, tensor, *, dtype=None):
-        tensor = tensor.to(
+        return to_device_tensor(
+            tensor,
             device=self.device,
             dtype=dtype,
-            non_blocking=True,
+            memory_format=self.input_memory_format,
+            model_ndim=self.model_ndim,
         )
-        if self.input_memory_format is not None and tensor.ndim == (self.model_ndim + 2):
-            tensor = tensor.contiguous(memory_format=self.input_memory_format)
-        return tensor
 
     def _inference_sigma_batch(self, batch_size: int) -> torch.Tensor:
         return self.inference_sigma.unsqueeze(0).expand(int(batch_size), -1)
 
     def trim_spatial(self, tensor):
-        if self.model_ndim == 3:
-            return tensor[
-                ...,
-                self.extra_pad[0] : -self.extra_pad[0] or None,
-                self.extra_pad[1] : -self.extra_pad[1] or None,
-                self.extra_pad[2] : -self.extra_pad[2] or None,
-            ]
-        return tensor[
-            ...,
-            self.extra_pad[1] : -self.extra_pad[1] or None,
-            self.extra_pad[2] : -self.extra_pad[2] or None,
-        ]
+        slices = tuple(slice(pad, -pad or None) for pad in self.extra_pad[-self.model_ndim :])
+        return tensor[(..., *slices)]
 
     def init_session(self):
-
         set_torch_backends()
 
         self.world_size, self.rank, self.device = set_DDP()
@@ -160,7 +149,6 @@ class Inference:
                 non_interactive=self.cfg.non_interactive,
                 inputs=[self.cfg.inference.dataset_dir, self.cfg.inference.load_ckpt],
             )
-            # The planes may go to a folder of their own: refuse it now, not after the whole volume ran.
             if self.cfg.inference.output_dir:
                 problem = replace_problem(self.cfg.inference.output_dir, "denoise")
                 if problem:
@@ -169,11 +157,9 @@ class Inference:
             set_logger(self.cfg.inference.inference_dir)
 
         self.log(f"# of processes = {self.world_size}")
-
         sync_nodes(self.world_size, self.device)
 
     def init_model(self):
-
         network = self.record["network"]
         self.base_model = get_base_model(
             self.model_ndim,
@@ -217,26 +203,28 @@ class Inference:
         self.log(f"Using inference sigma {self.inference_sigma.tolist()}")
 
     def init_megacache(self, mode: str):
-        initialize_task_megacache(
-            self,
+        model_meta = (
+            {"network": self.record["network"]}
+            if self.inference_uses_base
+            else {"network": self.record["network"], "sigma_max": list(self.record["sigma_max"])}
+        )
+        self.megacache = TaskMegaCache(
             cfg=self.cfg,
             section=self.cfg.inference,
             run_dir=self.cfg.inference.inference_dir,
             mode=mode,
-            model={"network": self.record["network"]}
-            if self.inference_uses_base
-            else {"network": self.record["network"], "sigma_max": list(self.record["sigma_max"])},
+            model=model_meta,
+            device=self.device,
+            rank=self.rank,
+            world_size=self.world_size,
+            log=self.log,
         )
 
     def maybe_load_megacache(self, input_tensor):
-        maybe_load_task_megacache(
-            self,
-            input_tensor,
-            mixed_precision=self.model_section.mixed_precision,
-        )
+        self.megacache.maybe_load(input_tensor, mixed_precision=self.model_section.mixed_precision)
 
     def save_megacache(self):
-        save_task_megacache(self)
+        self.megacache.save()
 
     def open_output_memmaps(self, mode="r+"):
         self.output_array = np.memmap(
@@ -265,7 +253,6 @@ class Inference:
             setattr(self, attr_name, None)
 
     def expected_batches(self):
-        """Batches rank 0 runs, from the sample count preprocessing records."""
         i_exp = str(self.cfg.inference.experiment_index).zfill(3)
         path = Path(self.cfg.inference.dataset_dir) / "metadata" / f"sample_count_{i_exp}.json"
         if not path.is_file():
@@ -297,25 +284,15 @@ class Inference:
                 create_memmap(self.temp_mask, self.metadata["shape"], "bool")
 
         sync_nodes(self.world_size, self.device)
-
         self.open_output_memmaps(mode="r+")
 
     def open_overlap_locks(self):
-        """Locks that keep two ranks from adding into the same output voxels at once.
-
-        Every rank adds its patches into one shared memmap with ``+=``, a read-modify-write: when ranks add
-        overlapping patches at the same moment, one addition can be lost. Patches overlap only with their grid
-        neighbours, in bands of ``overlap`` voxels, so each band of the patch grid gets one byte-range lock in a
-        lock file; a patch holds the locks of the bands it touches while it adds, and only neighbours wait.
-        """
-        patch_shape = [int(v) for v in self.patch_shape.tolist()]
-        overlap = [int(v) for v in self.overlap.tolist()]
+        patch_shape = _as_int_list(self.patch_shape)
+        overlap = _as_int_list(self.overlap)
         self.lock_step = [s - o for s, o in zip(patch_shape, overlap)]
         self.lock_overlap = overlap
         self.lock_span = [(s - 1) // st for s, st in zip(patch_shape, self.lock_step)]
         self.lock_grid = [len(axis) + span for axis, span in zip(self.metadata["axes"], self.lock_span)]
-        # Ranks of a single-node run share local memory, so their lock file can live there; otherwise it sits
-        # next to the shared memmap.
         if int(os.environ.get("LOCAL_WORLD_SIZE", self.world_size)) == self.world_size:
             digest = hashlib.sha1(str(self.temp_file.resolve()).encode()).hexdigest()[:16]
             self.lock_file = Path("/dev/shm") / f"fastfib-inference-{digest}.lock"
@@ -324,21 +301,18 @@ class Inference:
         self.lock_fd = os.open(self.lock_file, os.O_RDWR | os.O_CREAT, 0o600)
 
     def overlap_lock_keys(self, starts):
-        """Lock-file offsets of the grid bands a patch with these core starts (z, y, x) touches, sorted."""
-        per_axis = []
-        for start, step, overlap, span in zip(starts, self.lock_step, self.lock_overlap, self.lock_span):
-            band = (int(start) + overlap) // step
-            per_axis.append([band + offset for offset in range(span + 1)])
-        keys = []
-        for kz in per_axis[0]:
-            for ky in per_axis[1]:
-                for kx in per_axis[2]:
-                    keys.append((kz * self.lock_grid[1] + ky) * self.lock_grid[2] + kx)
-        return sorted(keys)
+        per_axis = [
+            [(int(start) + overlap) // step + offset for offset in range(span + 1)]
+            for start, step, overlap, span in zip(starts, self.lock_step, self.lock_overlap, self.lock_span)
+        ]
+        return sorted(
+            (kz * self.lock_grid[1] + ky) * self.lock_grid[2] + kx
+            for kz, ky, kx in itertools.product(per_axis[0], per_axis[1], per_axis[2])
+        )
 
     def add_to_output(self, starts, region, crop, mask_crop):
         keys = self.overlap_lock_keys(starts)
-        for key in keys:  # Always in ascending order, so two patches cannot wait on each other.
+        for key in keys:
             fcntl.lockf(self.lock_fd, fcntl.LOCK_EX, 1, key, os.SEEK_SET)
         try:
             self.output_array[region] += crop
@@ -355,77 +329,33 @@ class Inference:
 
     def make_window_mask(self):
         sigma = 0.1
+        ndim = self.model_ndim
+        spatial_shape = _as_int_list(self.patch_shape)[-ndim:]
+        spatial_overlap = _as_int_list(self.overlap)[-ndim:]
 
-        patch_shape = [int(v) for v in self.patch_shape.tolist()]
-        overlap = [int(v) for v in self.overlap.tolist()]
-
-        if self.model_ndim == 3:
-            z = torch.linspace(-0.5, 0.5, patch_shape[-3]).view(-1, 1, 1)
-            y = torch.linspace(-0.5, 0.5, patch_shape[-2]).view(1, -1, 1)
-            x = torch.linspace(-0.5, 0.5, patch_shape[-1]).view(1, 1, -1)
-            window_mask = torch.exp(-(x**2 + y**2 + z**2) / (2 * sigma**2))
-            window_mask = window_mask / window_mask.max()
-
-            step = [s - o for s, o in zip(patch_shape, overlap)]
-            spans = [(s - 1) // st for s, st in zip(patch_shape, step)]
-            full_shape = [s + 2 * sp * st for s, sp, st in zip(patch_shape, spans, step)]
-            weight = torch.zeros(full_shape)
-            for i in range(2 * spans[0] + 1):
-                for j in range(2 * spans[1] + 1):
-                    for k in range(2 * spans[2] + 1):
-                        weight[
-                            i * step[0] : i * step[0] + patch_shape[0],
-                            j * step[1] : j * step[1] + patch_shape[1],
-                            k * step[2] : k * step[2] + patch_shape[2],
-                        ] += window_mask
-            weight = weight[
-                spans[0] * step[0] : spans[0] * step[0] + patch_shape[0],
-                spans[1] * step[1] : spans[1] * step[1] + patch_shape[1],
-                spans[2] * step[2] : spans[2] * step[2] + patch_shape[2],
-            ]
-            window_mask = window_mask / weight
-
-            self.make_edge_correction(window_mask, sigma, patch_shape, step, spans)
-            window_mask = window_mask.to(device=self.device, dtype=self.compute_dtype)
-            window_mask = window_mask.unsqueeze(0).unsqueeze(0).repeat_interleave(self.cfg.inference.batch_size, 0)
-            return window_mask
-
-        y = torch.linspace(-0.5, 0.5, patch_shape[-2]).view(-1, 1)
-        x = torch.linspace(-0.5, 0.5, patch_shape[-1]).view(1, -1)
-        window_mask = torch.exp(-(x**2 + y**2) / (2 * sigma**2))
+        coords = [
+            torch.linspace(-0.5, 0.5, size).view([size if a == axis else 1 for a in range(ndim)])
+            for axis, size in enumerate(spatial_shape)
+        ]
+        sq_dist = sum(c**2 for c in reversed(coords))
+        window_mask = torch.exp(-sq_dist / (2 * sigma**2))
         window_mask = window_mask / window_mask.max()
 
-        patch_hw = patch_shape[-2:]
-        overlap_hw = overlap[-2:]
-        step = [s - o for s, o in zip(patch_hw, overlap_hw)]
-        spans = [(s - 1) // st for s, st in zip(patch_hw, step)]
-        full_shape = [s + 2 * sp * st for s, sp, st in zip(patch_hw, spans, step)]
+        step = [s - o for s, o in zip(spatial_shape, spatial_overlap)]
+        spans = [(s - 1) // st for s, st in zip(spatial_shape, step)]
+        full_shape = [s + 2 * sp * st for s, sp, st in zip(spatial_shape, spans, step)]
         weight = torch.zeros(full_shape)
-        for i in range(2 * spans[0] + 1):
-            for j in range(2 * spans[1] + 1):
-                weight[
-                    i * step[0] : i * step[0] + patch_hw[0],
-                    j * step[1] : j * step[1] + patch_hw[1],
-                ] += window_mask
-        weight = weight[
-            spans[0] * step[0] : spans[0] * step[0] + patch_hw[0],
-            spans[1] * step[1] : spans[1] * step[1] + patch_hw[1],
-        ]
-        window_mask = window_mask / weight
+        for indices in itertools.product(*(range(2 * sp + 1) for sp in spans)):
+            slices = tuple(slice(idx * st, idx * st + s) for idx, st, s in zip(indices, step, spatial_shape))
+            weight[slices] += window_mask
+        center = tuple(slice(sp * st, sp * st + s) for sp, st, s in zip(spans, step, spatial_shape))
+        window_mask = window_mask / weight[center]
 
-        self.make_edge_correction(window_mask, sigma, patch_hw, step, spans)
+        self.make_edge_correction(window_mask, sigma, spatial_shape, step, spans)
         window_mask = window_mask.to(device=self.device, dtype=self.compute_dtype)
-        window_mask = window_mask.unsqueeze(0).unsqueeze(0).repeat_interleave(self.cfg.inference.batch_size, 0)
-        return window_mask
+        return window_mask.unsqueeze(0).unsqueeze(0).repeat_interleave(self.cfg.inference.batch_size, 0)
 
     def make_edge_correction(self, window_mask, sigma, patch_shape, step, spans):
-        """Per-axis factors that give full weight to trailing overlaps near the end of an axis.
-
-        Each patch normally shares its trailing overlap with up to ``span`` later patches. Near the
-        end of the volume fewer later patches exist, so without this correction the final voxels
-        would fade out. Kept in float32 with an unbatched float32 window: the corrected values can
-        be far below float16 range.
-        """
         self.edge_window = window_mask.to(device=self.device, dtype=torch.float32)
         spatial_axes = self.metadata["axes"][-len(patch_shape) :]
         self.edge_factors = []
@@ -466,162 +396,118 @@ class Inference:
                     window[j] *= factor.view(shape)
         return window.unsqueeze(1).to(self.compute_dtype)
 
+    def _predict_batch(self, x, input_stats, sigma):
+        with torch.inference_mode(), torch.autocast("cuda", enabled=self.model_section.mixed_precision):
+            if self.inference_uses_base:
+                return self.base_model(x, input_stats=input_stats)
+            _y0, guides = self.base_model(x, input_stats=input_stats, return_features=True)
+            guides = [guide.detach() for guide in guides]
+            return self.deblur_model(guides, sigma=sigma, input_stats=input_stats)
+
+    def _write_batch_to_output(self, x, mask, metadata, global_stats):
+        axis_coords = [
+            [m[key][pad : -pad or None] for m in metadata]
+            for key, pad in zip(("z_coords", "y_coords", "x_coords"), self.extra_pad)
+        ]
+        info_coords = [
+            [get_valid_coords(axis_coords[axis][j], self.metadata["shape"][axis]) for j in range(x.shape[0])]
+            for axis in range(3)
+        ]
+
+        batch_quantile_values = []
+        for j in range(x.shape[0]):
+            valid_and_pad = [info_coords[axis][j] for axis in range(3)]
+            pad = [vp[1] for vp in valid_and_pad]
+            crop_slices = tuple(slice(p[0], -p[1] or None) for p in pad[-self.model_ndim :])
+            crop = x[(j, ..., *crop_slices)]
+            mask_crop = mask[(j, ..., *crop_slices)]
+
+            valid_crop = crop[mask_crop]
+            if valid_crop.size:
+                batch_quantile_values.append(valid_crop.astype(np.float32, copy=False))
+
+            region = tuple(slice(vp[0][0], vp[0][-1] + 1) for vp in valid_and_pad)
+            starts = tuple(axis_coords[axis][j][0] for axis in range(3))
+            self.add_to_output(starts, region, crop, mask_crop)
+
+        if batch_quantile_values:
+            batch_values = np.concatenate(batch_quantile_values, axis=0)
+            x_min, x_max = np.quantile(batch_values, self.quantiles)
+            global_stats["min"].append(float(x_min))
+            global_stats["max"].append(float(x_max))
+
+    def _reduce_global_stats(self, global_stats):
+        local_min = global_stats["min"]
+        local_max = global_stats["max"]
+        if local_min and local_max:
+            min_value = float("nan") if any(math.isnan(v) for v in local_min) else min(local_min)
+            max_value = float("nan") if any(math.isnan(v) for v in local_max) else max(local_max)
+            stats_tensors = {
+                "min": torch.tensor(min_value, device=self.device),
+                "max": torch.tensor(max_value, device=self.device),
+            }
+        else:
+            stats_tensors = {
+                "min": torch.tensor(float("inf"), device=self.device),
+                "max": torch.tensor(float("-inf"), device=self.device),
+            }
+
+        gathered = dict_gather(stats_tensors, self.world_size)
+        reduced = {
+            "min": gathered["min"].min().item(),
+            "max": gathered["max"].max().item(),
+        }
+        if np.isnan(reduced["min"]) or np.isnan(reduced["max"]):
+            raise RuntimeError("Inference produced NaN intensities; the output would be invalid.")
+        if np.isinf(reduced["min"]) or np.isinf(reduced["max"]):
+            raise RuntimeError("Inference found no valid pixels to set the output intensity window.")
+        if reduced["max"] <= reduced["min"]:
+            raise RuntimeError(
+                f"The output intensity window is empty (every valid value is {reduced['min']}); "
+                "choose quantiles further apart."
+            )
+        self.log(f"Global stats = {reduced['min']}, {reduced['max']}")
+        return reduced
+
     def run_inference(self):
         self.window_mask = self.make_window_mask()
         self.open_overlap_locks()
         ddp_cleaned_up = False
         try:
             self.quantiles = tuple(get_effective_inference_quantiles(self.cfg))
-
             sync_nodes(self.world_size, self.device)
 
             global_stats = {"min": [], "max": []}
-
             iter_time = perf_counter()
-            # Rank 0 reports its own batches against an even share of all of them (shards are dealt out by rank).
             progress = ProgressReporter(weights={"infer": 4, "save": 1}) if self.rank == 0 else None
             batches = self.batches
 
             for i, data in enumerate(self.inference_loader):
-                x = self._to_device_tensor(
-                    data["collated_input"],
-                    dtype=self.compute_dtype,
-                )
-                input_stats = self._to_device_tensor(
-                    data["collated_input_stats"],
-                    dtype=torch.float32,
-                )
-                mask = self._to_device_tensor(data["collated_mask"])
+                x = self._to_device_tensor(data["collated_input"], dtype=self.compute_dtype)
+                input_stats = self._to_device_tensor(data["collated_input_stats"], dtype=torch.float32)
+                mask = self.trim_spatial(self._to_device_tensor(data["collated_mask"]))
                 metadata = data["collated_metadata"]
 
-                mask = self.trim_spatial(mask)
                 window_mask = mask * self.batch_window_mask(metadata, x.shape[0])
                 sigma = self._inference_sigma_batch(x.shape[0])
 
                 self.maybe_load_megacache(x)
-                with torch.inference_mode(), torch.autocast("cuda", enabled=self.model_section.mixed_precision):
-                    if self.inference_uses_base:
-                        x = self.base_model(x, input_stats=input_stats)
-                    else:
-                        _y0, guides = self.base_model(
-                            x,
-                            input_stats=input_stats,
-                            return_features=True,
-                        )
-                        guides = [guide.detach() for guide in guides]
-                        x = self.deblur_model(
-                            guides,
-                            sigma=sigma,
-                            input_stats=input_stats,
-                        )
-
+                x = self._predict_batch(x, input_stats, sigma)
                 self.save_megacache()
 
-                x = self.trim_spatial(x)
-
-                x = (x * window_mask).squeeze(1).cpu().numpy()
+                x = (self.trim_spatial(x) * window_mask).squeeze(1).cpu().numpy()
                 mask = mask.squeeze_(1).cpu().numpy()
-
-                z_coords = [m["z_coords"][self.extra_pad[0] : -self.extra_pad[0] or None] for m in metadata]
-                y_coords = [m["y_coords"][self.extra_pad[1] : -self.extra_pad[1] or None] for m in metadata]
-                x_coords = [m["x_coords"][self.extra_pad[2] : -self.extra_pad[2] or None] for m in metadata]
-
-                info_coords = [
-                    [get_valid_coords(z_coords[j], self.metadata["shape"][0]) for j in range(x.shape[0])],
-                    [get_valid_coords(y_coords[j], self.metadata["shape"][1]) for j in range(x.shape[0])],
-                    [get_valid_coords(x_coords[j], self.metadata["shape"][2]) for j in range(x.shape[0])],
-                ]
-
-                batch_quantile_values = []
-                for j in range(x.shape[0]):
-                    z_valid, z_pad = info_coords[0][j]
-                    y_valid, y_pad = info_coords[1][j]
-                    x_valid, x_pad = info_coords[2][j]
-
-                    pad = [z_pad, y_pad, x_pad]
-
-                    x0 = [
-                        z_valid[0],
-                        y_valid[0],
-                        x_valid[0],
-                    ]
-                    x1 = [
-                        z_valid[-1] + 1,
-                        y_valid[-1] + 1,
-                        x_valid[-1] + 1,
-                    ]
-
-                    if self.model_ndim == 3:
-                        crop = x[
-                            j,
-                            ...,
-                            pad[0][0] : -pad[0][1] or None,
-                            pad[1][0] : -pad[1][1] or None,
-                            pad[2][0] : -pad[2][1] or None,
-                        ]
-                        mask_crop = mask[
-                            j,
-                            ...,
-                            pad[0][0] : -pad[0][1] or None,
-                            pad[1][0] : -pad[1][1] or None,
-                            pad[2][0] : -pad[2][1] or None,
-                        ]
-                    else:
-                        crop = x[j, ..., pad[1][0] : -pad[1][1] or None, pad[2][0] : -pad[2][1] or None]
-                        mask_crop = mask[j, ..., pad[1][0] : -pad[1][1] or None, pad[2][0] : -pad[2][1] or None]
-
-                    valid_crop = crop[mask_crop]
-                    if valid_crop.size:
-                        valid_crop = valid_crop.astype(np.float32, copy=False)
-                        batch_quantile_values.append(valid_crop)
-
-                    region = (slice(x0[0], x1[0]), slice(x0[1], x1[1]), slice(x0[2], x1[2]))
-                    starts = (z_coords[j][0], y_coords[j][0], x_coords[j][0])
-                    self.add_to_output(starts, region, crop, mask_crop)
-
-                if batch_quantile_values:
-                    batch_values = np.concatenate(batch_quantile_values, axis=0)
-                    x_min, x_max = np.quantile(batch_values, self.quantiles)
-                    global_stats["min"].append(float(x_min))
-                    global_stats["max"].append(float(x_max))
+                self._write_batch_to_output(x, mask, metadata, global_stats)
 
                 if progress is not None:
                     progress("infer", min(i + 1, batches), batches)
 
-                if self.rank == 0:
-                    if i % self.cfg.inference.print_freq == 0:
-                        self.log(f"Iter {i}, Elapsed time = {(perf_counter() - iter_time):.3f}")
-                        iter_time = perf_counter()
+                if self.rank == 0 and i % self.cfg.inference.print_freq == 0:
+                    self.log(f"Iter {i}, Elapsed time = {(perf_counter() - iter_time):.3f}")
+                    iter_time = perf_counter()
 
             sync_nodes(self.world_size, self.device)
-
-            local_min = global_stats["min"]
-            local_max = global_stats["max"]
-            if local_min and local_max:
-                min_value = float("nan") if any(math.isnan(v) for v in local_min) else min(local_min)
-                max_value = float("nan") if any(math.isnan(v) for v in local_max) else max(local_max)
-                global_stats["min"] = torch.tensor(min_value, device=self.device)
-                global_stats["max"] = torch.tensor(max_value, device=self.device)
-            else:
-                global_stats["min"] = torch.tensor(float("inf"), device=self.device)
-                global_stats["max"] = torch.tensor(float("-inf"), device=self.device)
-
-            global_stats = dict_gather(global_stats, self.world_size)
-            global_stats["min"] = global_stats["min"].min().item()
-            global_stats["max"] = global_stats["max"].max().item()
-
-            if np.isnan(global_stats["min"]) or np.isnan(global_stats["max"]):
-                raise RuntimeError("Inference produced NaN intensities; the output would be invalid.")
-            if np.isinf(global_stats["min"]) or np.isinf(global_stats["max"]):
-                # Without a window the denoised values cannot be put on the output scale.
-                raise RuntimeError("Inference found no valid pixels to set the output intensity window.")
-            elif global_stats["max"] <= global_stats["min"]:
-                raise RuntimeError(
-                    f"The output intensity window is empty (every valid value is {global_stats['min']}); "
-                    "choose quantiles further apart."
-                )
-            else:
-                self.log(f"Global stats = {global_stats['min']}, {global_stats['max']}")
+            global_stats = self._reduce_global_stats(global_stats)
 
             self.close_output_memmaps(flush=True)
             self.close_overlap_locks()

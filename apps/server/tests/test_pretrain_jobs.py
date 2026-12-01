@@ -70,7 +70,6 @@ class PretrainJobTests(unittest.TestCase):
         self.assertEqual(job.settings["kernel_size"], 3)
         self.assertEqual((job.settings["lambda_anchor"], job.settings["lambda_zero_consistency"]), (0.0, 0.5))
         self.assertEqual(job.sigma_max, [6.0, 6.0, 6.0])
-        # Per axis, so an anisotropic model can be trained.
         self.start(sigma_max=[2, 6, 6])
         self.assertEqual(self.launched[-1].sigma_max, [2.0, 6.0, 6.0])
         job = self.launched[0]
@@ -110,8 +109,6 @@ class PretrainJobTests(unittest.TestCase):
             ),
             ({"base_checkpoint": str(base_file)}, None, "only when Deblur is trained without Base"),
             ({"dimension": "2d", "patch_shape": [8, 256, 256]}, None, "single planes"),
-            # The network halves its input `depth` times: sizes that do not divide are refused before
-            # any data are prepared.
             ({"patch_shape": [100, 256, 250]}, None, "must be a multiple of 8; these are not: Z 100, X 250"),
             ({"dimension": "2d", "sigma_max": [2, 2], "patch_shape": [1, 250, 256]}, None, "these are not: Y 250"),
             ({"depth": 6, "patch_shape": [64, 256, 256]}, None, "Use a smaller depth"),
@@ -148,10 +145,8 @@ class PretrainJobTests(unittest.TestCase):
     def test_an_existing_folder_needs_consent_and_must_be_a_pretrain_run(self) -> None:
         folder = self.root / "save" / "my_model"
         folder.mkdir()
-        # Empty folder is replaceable: asks 409 without overwrite, succeeds with overwrite.
         self.assertEqual(self.start().status_code, 409)
         self.assertEqual(self.start(overwrite=True).status_code, 200)
-        # Non-empty foreign folder is refused before any 409 overwrite prompt.
         (folder / "notes.txt").write_text("unrelated")
         refused_no_overwrite = self.start()
         self.assertEqual(refused_no_overwrite.status_code, 400)
@@ -159,7 +154,6 @@ class PretrainJobTests(unittest.TestCase):
         refused_overwrite = self.start(overwrite=True)
         self.assertEqual(refused_overwrite.status_code, 400)
         self.assertIn("not a Pretrain run folder", refused_overwrite.detail)
-        # Once it carries pretrain_config.yaml, it asks 409 then succeeds on overwrite.
         (folder / "pretrain_config.yaml").write_text("x: 1\n")
         self.assertEqual(self.start().status_code, 409)
         self.assertEqual(self.start(overwrite=True).status_code, 200)
@@ -189,13 +183,11 @@ class PretrainJobTests(unittest.TestCase):
         self.assertEqual(cfg.train_deblur.base_ckpt, str(run / "train" / "last.pt"))
         self.assertEqual(list(cfg.train_deblur.sigma_max), [6.0, 6.0, 6.0])
         self.assertEqual((cfg.train.load_ckpt, cfg.train_deblur.load_ckpt), ("", ""))
-        # Without validation sets, validation is off.
         job.validation_sets = []
         job.resume = True
         jobs_api._build_pretrain_config(job)
         cfg = OmegaConf.load(job.config_path)
         self.assertFalse(cfg.train.enable_validation)
-        # Resumed: only the step that started and did not finish continues from its last save.
         self.assertEqual((cfg.train.load_ckpt, cfg.train_deblur.load_ckpt), ("", ""))
         (run / "pretrain_progress.json").write_text(json.dumps({"preprocess": "done", "base": "started"}))
         (run / "train").mkdir()
@@ -205,7 +197,6 @@ class PretrainJobTests(unittest.TestCase):
         self.assertEqual((cfg.train.load_ckpt, cfg.train_deblur.load_ckpt), (str(run / "train" / "last.pt"), ""))
 
     def run_job(self, job, fail_at: str | None = None, saves: tuple[str, ...] = ()) -> list[str]:
-        """Run the job with fake stages; the steps in ``saves`` write their last.pt, also when they fail."""
         ran: list[str] = []
         folders = {"train.py": "train", "train_deblur.py": "train_deblur"}
 
@@ -248,7 +239,6 @@ class PretrainJobTests(unittest.TestCase):
         self.assertIsNone(self.resume(job))
         self.assertTrue(job.resume)
         self.assertIsNone(job.error)
-        # The resumed run keeps the folder and its checkpoints and runs only what is left, from its save.
         self.assertEqual(self.run_job(job), ["train_deblur.py"])
         self.assertEqual(job.status, "completed")
         self.assertEqual((run / "train" / "last.pt").read_bytes(), b"train.py")
@@ -308,7 +298,6 @@ class PretrainJobTests(unittest.TestCase):
         request = jobs_api.ResumePretrainJobRequest(job_id=job.job_id)
         launches: list = []
 
-        # The second request arrives while the first is still being launched.
         def launch(resumed, **_):
             launches.append(resumed)
             with self.assertRaises(HTTPException) as second:

@@ -22,10 +22,8 @@ class PreprocessDtypeTests(unittest.TestCase):
             (1, 4, 4),
         )
 
-        batch = process_block(args, shard_group=0)
-        self.assertEqual(len(batch), 1)
-
-        _, sample = batch[0]
+        sample = process_block(args)
+        self.assertIsNotNone(sample)
         self.assertEqual(sample["data.npy"].dtype, np.uint8)
 
     def test_planes_that_are_not_uint8_are_refused(self) -> None:
@@ -311,8 +309,6 @@ class OutputEncodingTests(unittest.TestCase):
             d1 = root / "d1"
             d0.mkdir()
             d1.mkdir()
-            # 12 slices: first 4 are 10, middle 4 (overlapped by chunks) are 200, last 4 are 10.
-            # Without Z deduplication, the overlapped slices get counted twice, biasing mean upward.
             values = [10] * 4 + [200] * 4 + [10] * 4
             for z, val in enumerate(values):
                 plane = np.full((8, 8), val, dtype=np.uint8)

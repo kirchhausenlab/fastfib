@@ -14,7 +14,6 @@ class NativeScaler:
         parameters,
         create_graph=False,
     ):
-        """Backward, unscale, clip to ``clip_grad`` and step; the gradient norm before clipping."""
         self._scaler.scale(loss).backward(create_graph=create_graph)
         self._scaler.unscale_(optimizer)
         norm = torch.nn.utils.clip_grad_norm_(parameters, clip_grad)

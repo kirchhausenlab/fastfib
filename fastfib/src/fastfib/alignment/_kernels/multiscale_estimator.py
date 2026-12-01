@@ -1,11 +1,3 @@
-"""Coarse-to-fine patch estimate of the rigid shift of a slice pair (one of the rigid proposals).
-
-At each of three scales the images are resized, the moving one is shifted by the estimate so far,
-and the most textured patches of the reference are matched (band-pass filtered NCC) within a
-search window. The median of the patch shifts, after removing outliers, refines the estimate.
-Patch sizes are in full-resolution pixels and are scaled with the image.
-"""
-
 import numpy as np
 
 
@@ -13,7 +5,7 @@ from scipy.ndimage import gaussian_filter, zoom, shift as ndi_shift
 
 from skimage.feature import match_template
 
-SCALES = [0.125, 0.25, 0.5]  # coarse to fine
+SCALES = [0.125, 0.25, 0.5]
 
 PATCH_FULL = 128
 
@@ -50,8 +42,6 @@ def estimate_at_scale(ref, mov, initial, scale, keep_clipped):
     init = np.array(initial) * scale
     mov_s = ndi_shift(mov_s, init, order=1, mode="nearest")
     if keep_clipped:
-        # Only padding (255) is missing data; a scaled pixel is data when nothing it was
-        # interpolated from is padding.
         ref_data = zoom((ref != 255).astype(np.float32), scale, order=1) >= 1 - 1e-6
         mov_data = (
             ndi_shift(

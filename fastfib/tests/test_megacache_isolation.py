@@ -3,15 +3,14 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 from omegaconf import OmegaConf
 import torch
 
 from fastfib.run.megacache import (
+    TaskMegaCache,
     compute_model_signature,
     compute_shape_signature,
-    initialize_task_megacache,
     megacache_shape_path,
     prepare_model_cache_dir,
     resolve_compile_components,
@@ -82,7 +81,6 @@ class MegaCacheIsolationTests(unittest.TestCase):
             self.assertEqual((cache_root / "train" / "results.csv").read_text(), "kept")
             self.assertFalse((cache_root / "train" / "model_signature.json").exists())
 
-            # An empty folder is taken over.
             (cache_root / "inference").mkdir()
             status = prepare_model_cache_dir(cache_root, "signature", {"mode": "inference"}, mode="inference")
             self.assertEqual(status, "created")
@@ -165,26 +163,22 @@ class MegaCacheIsolationTests(unittest.TestCase):
             models_dir = tmp_path / "models"
             models_dir.mkdir()
             messages = []
-            owner = SimpleNamespace(
-                rank=0,
-                world_size=1,
-                device="cpu",
-                log=messages.append,
-            )
-
-            initialize_task_megacache(
-                owner,
+            cache = TaskMegaCache(
                 cfg=cfg,
                 section=cfg.train_deblur,
                 run_dir=tmp_path / "train_deblur",
                 mode="train_deblur",
                 model=MODEL,
+                device="cpu",
+                rank=0,
+                world_size=1,
+                log=messages.append,
                 models_dir=models_dir,
             )
 
-            self.assertTrue(owner.megacache_enabled)
+            self.assertTrue(cache.enabled)
             self.assertEqual(
-                owner.megacache_compile_components,
+                cache.compile_components,
                 {"model": True},
             )
             self.assertTrue((tmp_path / "megacache" / "train_deblur" / "model_signature.json").exists())
@@ -195,26 +189,23 @@ class MegaCacheIsolationTests(unittest.TestCase):
             cfg = _build_cfg()
             cfg.train_deblur.compile = False
             messages = []
-            owner = SimpleNamespace(
-                rank=0,
-                world_size=1,
-                device="cpu",
-                log=messages.append,
-            )
 
-            initialize_task_megacache(
-                owner,
+            cache = TaskMegaCache(
                 cfg=cfg,
                 section=cfg.train_deblur,
                 run_dir=Path(tmpdir) / "train_deblur",
                 mode="train_deblur",
                 model=MODEL,
+                device="cpu",
+                rank=0,
+                world_size=1,
+                log=messages.append,
                 models_dir=Path(tmpdir) / "models",
             )
 
-            self.assertFalse(owner.megacache_enabled)
+            self.assertFalse(cache.enabled)
             self.assertEqual(
-                owner.megacache_compile_components,
+                cache.compile_components,
                 {"model": False},
             )
             self.assertEqual(messages, [])
@@ -322,7 +313,6 @@ class MegaCacheIsolationTests(unittest.TestCase):
         self.assertNotEqual(contiguous_payload["stride"], channels_last_payload["stride"])
 
     def test_model_signature_needs_no_model_section_and_follows_the_model(self) -> None:
-        """Fine-tune and inference configs take the network from the checkpoint records."""
         cfg = OmegaConf.create({"model_ndim": 3, "finetune": {"base": {"compile": True}}})
         with tempfile.TemporaryDirectory() as tmpdir:
             models_dir = Path(tmpdir) / "models"

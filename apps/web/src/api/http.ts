@@ -1,11 +1,9 @@
 import { getClientId } from "../lib/clientId";
 
-/** The header that ties jobs, validation tokens and analyses to this browser. */
 export function clientHeaders(): Record<string, string> {
   return { "X-FastFIB-ClientId": getClientId() };
 }
 
-/** The server refused to replace existing outputs; ``conflicts`` lists them. */
 export class ConflictsError<C = unknown> extends Error {
   conflicts: C[];
   constructor(conflicts: C[]) {
@@ -15,10 +13,8 @@ export class ConflictsError<C = unknown> extends Error {
   }
 }
 
-/** A request the server answered with an error status. */
 export class HttpError extends Error {
   status: number;
-  /** The server's explanation (its ``detail``, or the response body), when it gave one. */
   detail: string | null;
   constructor(message: string, status: number, detail: string | null) {
     super(message);
@@ -28,7 +24,6 @@ export class HttpError extends Error {
   }
 }
 
-/** The body of an error response: its parsed JSON, the plain text, or null when empty or unreadable. */
 async function readErrorBody(resp: Response): Promise<{ json: unknown; text: string | null }> {
   let text: string;
   try {
@@ -44,7 +39,6 @@ async function readErrorBody(resp: Response): Promise<{ json: unknown; text: str
   }
 }
 
-/** The server's explanation in an error body: a string ``detail``, else the JSON or plain text itself. */
 function errorDetail(body: { json: unknown; text: string | null }): string | null {
   const { json, text } = body;
   if (json && typeof json === "object" && "detail" in json) {
@@ -58,19 +52,12 @@ function errorDetail(body: { json: unknown; text: string | null }): string | nul
 
 type RequestOptions = {
   method?: "GET" | "POST" | "PATCH";
-  /** Sent as JSON. */
   body?: unknown;
   signal?: AbortSignal;
   accept?: string;
-  /** A 409 answer lists outputs to replace: throw a ConflictsError carrying them. */
   conflicts?: boolean;
 };
 
-/**
- * Send a request with the client header and return the response when it succeeded. Otherwise throw:
- * a ConflictsError for a 409 that lists conflicts (when ``conflicts`` is set), else an HttpError whose
- * message starts with ``failure`` and carries the status and the server's explanation.
- */
 export async function request(url: string, failure: string, options: RequestOptions = {}): Promise<Response> {
   const headers: Record<string, string> = { Accept: options.accept ?? "application/json", ...clientHeaders() };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
@@ -95,7 +82,6 @@ export async function request(url: string, failure: string, options: RequestOpti
   );
 }
 
-/** ``request``, returning the response's JSON. */
 export async function requestJson<T>(url: string, failure: string, options: RequestOptions = {}): Promise<T> {
   const resp = await request(url, failure, options);
   return (await resp.json()) as T;

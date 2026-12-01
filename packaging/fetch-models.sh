@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Download the bundled trained models into a development checkout.
-#
-#   packaging/fetch-models.sh [DEST]
-#
-# DEST defaults to fastfib/models in this checkout, where the server looks for
-# them. The models and their checksums are listed in packaging/linux/models.sha256;
-# a file that is present with the right checksum is not downloaded again, and a
-# download with a wrong checksum is refused. The installed app does the same for
-# its own copy (see packaging/linux/install.sh).
-#
-# Environment overrides (for testing):
-#   FASTFIB_MODELS_URL       where the models are downloaded from
-#   FASTFIB_MODELS_MANIFEST  the checksum list to use
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -23,7 +10,7 @@ fail() {
     printf '%s\n' "$*" >&2
     exit 1
 }
-download() {  # download URL FILE
+download() {
     if command -v curl > /dev/null; then
         curl -fL --retry 3 --progress-bar -o "$2" "$1"
     elif command -v wget > /dev/null; then

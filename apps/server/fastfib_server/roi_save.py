@@ -51,8 +51,6 @@ class RoiBounds:
 class DatasetSavePlan:
     source_dir: Path
     output_dir: Path
-    # Planned at; the folder itself is made (replacing an existing one under overwrite) by
-    # ``save_roi_fast`` once every check and window measurement has passed.
     output_dir_created_at_ms: int
     save_to: str
     tiff_paths: list[Path]
@@ -69,7 +67,6 @@ class DatasetSavePlan:
 
 
 def is_safe_save_to_name(name: str) -> bool:
-    """A folder name for an output in a save folder; ``fastfib`` is the folder of the outputs' records."""
     text = name.strip()
     if not text:
         return False
@@ -92,33 +89,33 @@ def _resolution_from_page(page: tifffile.TiffPage) -> tuple[tuple[Any, Any] | No
 
 def _build_risky_extratags(page: tifffile.TiffPage) -> list[tuple[int, Any, int, Any, bool]]:
     excluded = {
-        254,  # NewSubfileType
-        256,  # ImageWidth
-        257,  # ImageLength
-        258,  # BitsPerSample
-        259,  # Compression
-        262,  # PhotometricInterpretation
-        266,  # FillOrder
-        273,  # StripOffsets
-        274,  # Orientation
-        277,  # SamplesPerPixel
-        278,  # RowsPerStrip
-        279,  # StripByteCounts
-        282,  # XResolution (handled separately)
-        283,  # YResolution (handled separately)
-        284,  # PlanarConfiguration
-        296,  # ResolutionUnit (handled separately)
-        305,  # Software (let tifffile write its own)
-        306,  # DateTime (let tifffile write its own)
-        320,  # ColorMap
-        322,  # TileWidth
-        323,  # TileLength
-        324,  # TileOffsets
-        325,  # TileByteCounts
-        338,  # ExtraSamples
-        339,  # SampleFormat
-        513,  # JPEGInterchangeFormat
-        514,  # JPEGInterchangeFormatLength
+        254,
+        256,
+        257,
+        258,
+        259,
+        262,
+        266,
+        273,
+        274,
+        277,
+        278,
+        279,
+        282,
+        283,
+        284,
+        296,
+        305,
+        306,
+        320,
+        322,
+        323,
+        324,
+        325,
+        338,
+        339,
+        513,
+        514,
     }
 
     extratags: list[tuple[int, Any, int, Any, bool]] = []
@@ -147,7 +144,6 @@ def _predictor_from_page(page: tifffile.TiffPage) -> int | None:
 
 
 def _has_non_default_metadata(page: tifffile.TiffPage) -> bool:
-    """Whether ``page`` carries resolution or extra tags beyond tifffile's own default writer output."""
     resolution, unit = _resolution_from_page(page)
     if resolution not in (None, ((1, 1), (1, 1))) or unit not in (None, 1):
         return True
@@ -159,7 +155,6 @@ def _has_non_default_metadata(page: tifffile.TiffPage) -> bool:
 
 
 def _compression_from_page(page: tifffile.TiffPage) -> tuple[int | None, int | None]:
-    """The source page's Compression and Predictor tag values (None when absent or unreadable), for roi.txt."""
     tag = page.tags.get("Compression")
     predictor = _predictor_from_page(page)
     if tag is None:
@@ -242,7 +237,6 @@ def build_save_plans(
                 tifffile.COMPRESSION.NONE
             )
 
-            # Keep default tifffile writer settings to match reference save behavior.
             source_has_extra_metadata = _has_non_default_metadata(page)
             write_options: dict[str, Any] = {}
             if copy_metadata_risky:
@@ -271,8 +265,6 @@ def build_save_plans(
 
         canonical_shape2d: tuple[int, int] | None = None
         if round_down_shapes:
-            # The smallest plane of the whole stack, as the bounding-box analysis uses: the planes
-            # may differ by a pixel, and the ROI must fit inside every one of them.
             infos, _ = inspect_stack_preprocess_capabilities(tiffs)
             canonical_shape2d = (
                 min(int(info.shape2d[0]) for info in infos),
@@ -343,7 +335,6 @@ def write_roi_metadata_txt(
         "canonical_shape2d": list(plan.canonical_shape2d) if plan.canonical_shape2d is not None else None,
         "created_at_ms": int(time.time() * 1000),
     }
-    # In the output's record folder (fastfib_server.records), so that the output holds only its slices.
     (record_dir / "roi.txt").write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8")
 
 
@@ -362,14 +353,10 @@ class _PreparedDataset:
     write_kwargs: dict[str, Any]
     expected_dtype: np.dtype
     mapping: Mapping
-    # Integer input: output value, and unrounded float32 value (NaN at the cval), per input value.
     final_table: np.ndarray | None
     float_table: np.ndarray | None
-    # Exact maps: the input value moved from the mask value down one level (saturated pixels).
     saturating_value: int | None
     needs_interpolation: bool
-    # The output is the input file, unchanged (same values, the cval is already the mask value): the
-    # file is copied as it is, without decoding.
     can_copy: bool
 
 
@@ -465,13 +452,11 @@ def _prepare_datasets(
 
 
 def _output_write_options(options: dict[str, Any], mapping: Mapping) -> dict[str, Any]:
-    """Copied tags that describe the values (Fibics mask value, sample range) follow the conversion."""
     extratags = options.get("extratags")
     if not extratags:
         return dict(options)
     updated = []
     for code, dtype, count, value, writeonce in extratags:
-        # MinSampleValue, MaxSampleValue, SMinSampleValue, SMaxSampleValue
         if code in (280, 281, 340, 341) and not mapping.is_identity:
             continue
         if code == FIBICS_XML_TAG and isinstance(value, str):
@@ -486,7 +471,6 @@ def _output_write_options(options: dict[str, Any], mapping: Mapping) -> dict[str
 
 
 def _convert_crop(crop: np.ndarray, ds: _PreparedDataset, cval: MaskCval) -> np.ndarray:
-    """One slice's ROI in output values (resized when asked), masked pixels at the mask value."""
     if crop.ndim != 2:
         raise ValueError(f"Expected 2D TIFF crop, got shape={crop.shape}")
     if crop.dtype != ds.expected_dtype:
@@ -494,15 +478,12 @@ def _convert_crop(crop: np.ndarray, ds: _PreparedDataset, cval: MaskCval) -> np.
     if crop.shape != (ds.crop_h, ds.crop_w):
         raise ValueError(f"Unexpected ROI crop shape {crop.shape} (expected {ds.crop_h}x{ds.crop_w}).")
     if ds.final_table is not None and not ds.needs_interpolation:
-        # Integer input, no resize: one table lookup does the whole conversion.
         return ds.final_table[table_index(crop)]
     if ds.float_table is not None:
         values = ds.float_table[table_index(crop)]
     else:
         values = to_output_units(crop, ds.mapping, cval)
     if ds.needs_interpolation:
-        # Masked pixels are NaN: the bilinear zoom reads the full 2×2 neighbourhood of every output
-        # pixel, so any output pixel that touches a masked input comes out NaN and is masked.
         zoom = (float(ds.interp_h) / float(crop.shape[0]), float(ds.interp_w) / float(crop.shape[1]))
         values = ndimage.zoom(values, zoom, order=1, mode="nearest", prefilter=False, output=np.float32)
     return finish(values, ds.mapping)
@@ -554,18 +535,16 @@ def _prepared_worker_memory_bytes(prepared: list[_PreparedDataset]) -> int:
     if prepared and all(ds.can_copy for ds in prepared):
         return 16 * 1024 * 1024
 
-    total = 32 * 1024 * 1024  # Decoder, encoder, and Python overhead.
+    total = 32 * 1024 * 1024
     for ds in prepared:
         crop_pixels = ds.crop_h * ds.crop_w
         out_itemsize = int(ds.mapping.output_dtype.itemsize)
         total += crop_pixels * int(ds.expected_dtype.itemsize)
         if ds.final_table is None:
-            # Float input: float64 arithmetic, then float32 values.
             total += crop_pixels * 12
         elif ds.needs_interpolation:
             total += crop_pixels * 4
         if ds.needs_interpolation or ds.final_table is None:
-            # The resized float32 copy and its NaN mask.
             total += ds.interp_h * ds.interp_w * 5
         total += ds.interp_h * ds.interp_w * out_itemsize
         if ds.padding > 0:
@@ -573,7 +552,6 @@ def _prepared_worker_memory_bytes(prepared: list[_PreparedDataset]) -> int:
     return max(total, 1)
 
 
-# Memory the slice workers may use together.
 ROI_MEMORY_BUDGET_BYTES = 2048 * 1024 * 1024
 
 
@@ -594,13 +572,10 @@ def _roi_worker_count(
 @dataclass
 class RoiSaveResult:
     workers: int
-    # Per dataset: the conversion (types, formula, window) and the saturated pixels moved down one level.
     conversions: list[dict]
 
 
 def _make_output_dirs(plans: list[DatasetSavePlan], *, overwrite: bool) -> None:
-    """Create the output folders. An existing one is replaced only on ``overwrite`` and only when an
-    earlier Save ROI wrote it (see ``fastfib.outputs``); every folder is checked before any is deleted."""
     for plan in plans:
         if plan.output_dir.exists() or plan.output_dir.is_symlink():
             if not overwrite:
@@ -626,11 +601,8 @@ def save_roi_fast(
     window_quantiles: tuple[float, float] = DEFAULT_QUANTILES,
     interpolate_x: float = 1.0,
     interpolate_y: float = 1.0,
-    # on_progress(dataset_idx, delta, last_path)
     on_progress: Callable[[int, int, Path], None] | None = None,
-    # on_stage(text): a step before the slices are written, such as measuring the window.
     on_stage: Callable[[str], None] | None = None,
-    # on_before_replace(): invoked right before existing outputs are replaced (after checks and window).
     on_before_replace: Callable[[], None] | None = None,
     max_workers: int | None = None,
 ) -> RoiSaveResult:
@@ -642,7 +614,6 @@ def save_roi_fast(
         if len(plan.tiff_paths) != n_indices:
             raise ValueError("All ROI save plans must have the same number of z-slices.")
 
-    # The intensity window is measured only for the conversions that stretch one.
     windows: dict[int, Window] = {}
     roi_y, roi_x = slice(int(roi.y0), int(roi.y1)), slice(int(roi.x0), int(roi.x1))
     for index, plan in enumerate(plans):
@@ -675,7 +646,6 @@ def save_roi_fast(
     )
     if stop_event.is_set():
         return RoiSaveResult(workers=0, conversions=[ds.mapping.to_dict() for ds in prepared])
-    # Only now are existing records and outputs replaced: a failed check or window above leaves them untouched.
     if on_before_replace is not None:
         on_before_replace()
     _make_output_dirs(plans, overwrite=overwrite)
@@ -687,7 +657,6 @@ def save_roi_fast(
     error_lock = threading.Lock()
     first_error: Exception | None = None
     saturated = [0] * len(prepared)
-    # Set by the first failed slice, to stop the others; ``stop_event`` stays the caller's.
     failed = threading.Event()
 
     def stopping() -> bool:
@@ -732,8 +701,6 @@ def save_roi_fast(
                         and not slice_has_extra
                     )
             if can_copy_slice:
-                # Always a copy, never a hard link: editing the saved file must not edit the source.
-                # Its times are the source's; its permissions are those of a new file (the umask), not the source's.
                 shutil.copyfile(src_path, dst_path)
                 source_stat = os.stat(src_path)
                 os.utime(dst_path, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))

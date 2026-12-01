@@ -1,9 +1,3 @@
-"""Integer candidate shifts of a slice pair, the sampled pixels they are checked on, and their NCC.
-
-The candidates are every whole-pixel shift within a radius of the proposed movements. The checking
-samples are drawn from the pixels valid under every candidate, spread over 4 x 4 spatial regions.
-"""
-
 from ..numerics import valid_mask, erode_mask
 
 import numpy as np
@@ -14,11 +8,10 @@ from .fractional_alignment import refine_minimum
 
 
 class InsufficientSupport(ValueError):
-    """Valid inputs do not contain enough shared signal to estimate a movement."""
+    pass
 
 
 def candidate_grid(centers, radius=3):
-    """Every whole-pixel shift within ``radius`` of a rounded center, sorted, without repeats."""
     centers = np.asarray(centers, float)
     if centers.ndim != 2 or centers.shape[1] != 2 or not np.isfinite(centers).all():
         raise ValueError("Finite YX candidate centers required")
@@ -35,7 +28,6 @@ def candidate_grid(centers, radius=3):
 
 
 def common_samples(images, candidates, seed=619, per_region=512, support_centers=None):
-    """Training and checking samples (y, x, region) of pixels valid under every candidate shift."""
     if len(images) != 2 or any(len(c) != 2 for c in images):
         raise ValueError("Two channels, two planes required")
     shape = images[0][0].shape
@@ -55,8 +47,6 @@ def common_samples(images, candidates, seed=619, per_region=512, support_centers
     if support_centers is not None:
         if not np.array_equal(candidate_grid(support_centers, 3), candidates):
             raise ValueError("Support centers must describe exactly the scored candidates")
-        # Min over a union of 7x7 candidate squares equals min over their centers
-        # after one 7x7 erosion. This retains precisely the same common pixels.
         moving = erode_mask(moving, size=7)
         support_offsets = np.unique(np.rint(support_centers).astype(int), axis=0)
     else:
@@ -95,7 +85,6 @@ def common_samples(images, candidates, seed=619, per_region=512, support_centers
 
 
 def ncc_rows(a, b):
-    """NCC along the last axis; NaN where either side is constant."""
     a = np.asarray(a, float)
     b = np.asarray(b, float)
     a = a - a.mean(-1, keepdims=True)
@@ -105,7 +94,6 @@ def ncc_rows(a, b):
 
 
 def score_candidates(images, candidates, sample):
-    """NCC of every candidate on ``sample``, per channel: by region [channel, candidate, region] and pooled."""
     y, x, groups = sample
     gids = np.unique(groups)
     region = np.empty((2, len(candidates), len(gids)))
@@ -136,7 +124,6 @@ def score_candidates(images, candidates, sample):
 
 
 def refine_choice(candidates, values, index):
-    """Sub-pixel shift of candidate ``index`` from the scores ``values`` of its 3x3 neighbours."""
     center = candidates[index]
     lookup = {tuple(p): j for j, p in enumerate(candidates)}
     positions = [(center[0] + dy, center[1] + dx) for dy in [-1, 0, 1] for dx in [-1, 0, 1]]

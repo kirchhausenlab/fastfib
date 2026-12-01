@@ -65,7 +65,6 @@ it("keeps polling through a failed listing while jobs were active, showing the e
   expect(screen.getByTestId("error")).toBeEmptyDOMElement();
   expect(screen.getByTestId("statuses")).toHaveTextContent("completed");
 
-  // Nothing is active any more: polling stops.
   await advance(5000);
   expect(api.listJobs).toHaveBeenCalledTimes(4);
 });

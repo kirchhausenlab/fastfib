@@ -1,5 +1,3 @@
-"""Command-line entry point for full-dataset alignment of one detector's stack or two paired ones."""
-
 import argparse
 import json
 import signal
@@ -11,9 +9,6 @@ from fastfib.alignment.intensity import DEFAULT_QUANTILES
 from fastfib.alignment.runner import AlignmentCancelled, align_dataset
 from fastfib.progress import ProgressReporter
 
-# Shares of the wall time by step, in run order, used only to report the completed fraction.
-# Mean of a 1 nm and a 5 nm run on a multi-GPU host. The proposals run beside the fit (and
-# report no progress) when there are spare cores, otherwise after the corrections.
 STEP_WEIGHTS = {
     "fit": 56,
     "correct": 6.5,
@@ -34,7 +29,6 @@ ROLES = ("primary", "secondary")
 
 
 def _setting(text):
-    """NAME=VALUE of a method constant; a comma-separated VALUE is a list of integers."""
     name, sep, value = text.partition("=")
     name, value = name.strip(), value.strip()
     if not sep or not name:

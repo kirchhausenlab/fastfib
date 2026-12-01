@@ -1,11 +1,3 @@
-"""Restartable, bounded-process registration of one detector's TIFF directory or two paired ones.
-
-The method has two roles for its images: the first ("score") chooses rigid shifts and accepts
-deformations; the second ("fit") fits the deformations and confirms them. Aligning on two detectors
-gives each its role (the primary detector scores); aligning on one gives it both roles, so every
-condition on both images becomes a condition on that one detector.
-"""
-
 from __future__ import annotations
 
 import collections
@@ -37,27 +29,27 @@ from .numerics import take_warnings, worker_device
 from ..slices import list_slice_files
 
 
-SEPARATIONS = (2, 4, 8, 16)  # slices this far apart are also matched directly
-FAR_RADIUS = 12  # px searched around the shift the adjacent pairs add up to, in those direct matches
-ROBUST_PX = 0.25  # smallest residual at which a shift measurement starts to lose weight
-NOISE_PAIRS = 48  # pairs per separation on which the noise of a match is measured
-BAND_PASSES = (8, 16)  # the image height is cut into this many bands, pass after pass
-BAND_REACH = 3  # a slice is compared with its neighbours up to this many slices away, on both sides
-BAND_PAD = 16  # px of the neighbouring rows a band's match may use
-BAND_NOISE_SLICES = 96  # slices on which the repeatable part of the band deviations is measured
+SEPARATIONS = (2, 4, 8, 16)
+FAR_RADIUS = 12
+ROBUST_PX = 0.25
+NOISE_PAIRS = 48
+BAND_PASSES = (8, 16)
+BAND_REACH = 3
+BAND_PAD = 16
+BAND_NOISE_SLICES = 96
 BAND_MIN_NOISE_SLICES = 16
-BAND_MAX_UNMATCHED = 0.2  # a band unmatched in more slices than this lies on the image border
-VOTE_BANDS = 8  # every shift is the middle value of the matches of this many bands of rows
-VOTE_MIN = 3  # with fewer matched bands a pair has no shift of its own
-VOTE_RADIUS = 8  # px searched around the whole-image shift
-NOISE_TILE = 128  # px: the two halves of the pixels are the two colours of a checkerboard of this size
-MIN_NOISE_PAIRS = 8  # a separation with fewer noise measurements is not used
+BAND_MAX_UNMATCHED = 0.2
+VOTE_BANDS = 8
+VOTE_MIN = 3
+VOTE_RADIUS = 8
+NOISE_TILE = 128
+MIN_NOISE_PAIRS = 8
 MIN_NOISE_PX = 0.005
-LEAN_SLICES = 300.0  # lean removal: Gaussian width (slices) of the local straight line taken as the lean
+LEAN_SLICES = 300.0
 
 
 class AlignmentCancelled(RuntimeError):
-    """The caller requested cancellation; completed checkpoints are reusable."""
+    pass
 
 
 def _json(value):
@@ -97,12 +89,11 @@ def _digest(value):
     return hashlib.sha256(json.dumps(_json(value), sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-FINE_FIT_MAX_NM = 2  # the fine fit is on by default for pixels this small or smaller
-MARKER = ".fastfib-alignment"  # in every folder a run writes stacks to: it may replace that folder
+FINE_FIT_MAX_NM = 2
+MARKER = ".fastfib-alignment"
 
 
 def fine_fit_choice(xy_nm, requested):
-    """Whether the fine fit runs: as ``requested``, or by default for pixels of at most FINE_FIT_MAX_NM."""
     return xy_nm <= FINE_FIT_MAX_NM if requested is None else bool(requested)
 
 
@@ -119,7 +110,6 @@ def _inventory(detectors, cancel=None):
         if not folder.is_dir():
             raise ValueError(f"Not a directory: {folder}")
         stacks.append([path.name for path in list_slice_files(folder)])
-    # The detectors are paired by file order, as the filenames of different detectors often differ.
     if len(stacks[0]) < 2:
         raise ValueError("At least two TIFFs are required")
     if any(len(names) != len(stacks[0]) for names in stacks[1:]):
@@ -154,7 +144,6 @@ def _inventory(detectors, cancel=None):
 
 
 def tiff_options(xy_nm, compress):
-    """tifffile.imwrite settings of every output slice: lossless deflate (zlib) or none, and the pixel size."""
     return dict(
         photometric="minisblack",
         compression="zlib" if compress else None,
@@ -185,7 +174,6 @@ def _identity(
     windows,
     window_quantiles,
 ):
-    """The run record (``run.json``): everything a resumed run must share with the one it resumes."""
     package = Path(__file__).parent
     code = hashlib.sha256()
     for path in sorted(package.rglob("*.py")):
@@ -208,7 +196,6 @@ def _identity(
         format="fastfib-paired-alignment-v1",
         inputs=inventory,
         xy_nm=xy_nm,
-        # Detectors (indices into each slice's channels) whose images take the two roles of the method.
         align_with=list(align_with),
         deformations=deformations,
         fine_fit=fine_fit,
@@ -220,12 +207,9 @@ def _identity(
         even_z_nm=even_z_nm,
         compress=compress,
         constants=constants,
-        # Saved bit depth; the intensity windows of 16-bit input by detector (None for 8-bit input).
         bits=bits,
         windows=windows,
         window_quantiles=list(window_quantiles),
-        # Where each detector's stacks go: "aligned" (original positions; with even spacing an
-        # intermediate unless kept) and "even" (with even spacing), by detector index.
         folders=folders,
         code_sha256=code.hexdigest(),
         versions=versions,
@@ -234,7 +218,6 @@ def _identity(
 
 @contextlib.contextmanager
 def _gpu_sharing(root):
-    """Use NVIDIA's native sharing service without changing the caller's env."""
     command = shutil.which("nvidia-cuda-mps-control")
     if not command or os.environ.get("CUDA_MPS_PIPE_DIRECTORY"):
         yield {}
@@ -247,8 +230,6 @@ def _gpu_sharing(root):
         if visible and not all(item.strip().startswith(("GPU-", "MIG-")) for item in visible.split(",")):
             import torch
 
-            # UUIDs retain the selected physical devices after MPS renumbers them,
-            # including in PyTorch's NVML-based device discovery.
             sharing["CUDA_VISIBLE_DEVICES"] = ",".join(
                 "GPU-" + str(torch.cuda.get_device_properties(i).uuid).removeprefix("GPU-")
                 for i in range(torch.cuda.device_count())
@@ -279,8 +260,6 @@ def _initialize(root, cuda_env=None, gpu_slots=None, gpu_share=None):
     _GEOMETRY = _CORRECTION = None
     if cuda_env:
         os.environ.update(cuda_env)
-    # Set before importing numerical modules in spawned workers, and also constrain
-    # libraries a caller's __main__ may already have loaded during process startup.
     for name in (
         "OMP_NUM_THREADS",
         "OPENBLAS_NUM_THREADS",
@@ -288,29 +267,23 @@ def _initialize(root, cuda_env=None, gpu_slots=None, gpu_share=None):
         "NUMEXPR_NUM_THREADS",
     ):
         os.environ[name] = "1"
+    import importlib
     import cv2
     from threadpoolctl import threadpool_limits
-    from . import algorithm  # noqa: F401
     from .numerics import set_gpu_slots
+
+    importlib.import_module(".algorithm", __package__)
 
     set_gpu_slots(gpu_slots)
     if gpu_share:
         import torch
 
-        # A worker's cache of device memory stays within its share: at the limit the cache is
-        # reused or returned instead of growing, so the workers of one device fit together.
         torch.cuda.set_per_process_memory_fraction(gpu_share, worker_device())
     cv2.setNumThreads(1)
     _LIMITS = threadpool_limits(limits=1)
 
 
 def _images(indices, detectors=None, raw=False):
-    """[detector][slice] planes of the slices ``indices``, for ``detectors`` (default: all).
-
-    The planes are the ones the measuring code works on: uint8. 16-bit input is converted with its
-    intensity window (``intensity.measuring_copy``) unless ``raw``, which keeps the stored values
-    for rendering the output.
-    """
     import tifffile
 
     windows = None if raw else _RUN["windows"]
@@ -333,12 +306,10 @@ def _images(indices, detectors=None, raw=False):
 
 
 def _roles(images):
-    """The two role lists of the method: aligning on one detector gives it both (the same list)."""
     return [images[0], images[-1]]
 
 
 def _align_images(indices):
-    """[role][slice] planes the method works on."""
     return _roles(_images(indices, _RUN["align_with"]))
 
 
@@ -347,13 +318,11 @@ def _single():
 
 
 def _artifact(path):
-    """Checkpoint key of a written file: relative to the run when inside it, else absolute."""
     path = Path(path)
     return str(path.relative_to(_ROOT)) if path.is_relative_to(_ROOT) else str(path)
 
 
 def _settled(index, corrected):
-    """[score, fit] images of one slice as it currently is: raw, or with its accepted correction."""
     import numpy as np
     from .render import render
 
@@ -366,7 +335,6 @@ def _settled(index, corrected):
 
 
 def _corrected(indices):
-    """Slices with accepted corrections applied, all padded to one common frame."""
     global _CORRECTION
     import numpy as np
     from .render import render
@@ -383,7 +351,7 @@ def _corrected(indices):
             planes = [render(a, field, origin, shape, device=worker_device()) for a in planes]
         else:
             padded = []
-            for a in planes:  # padding leaves the pixels of an unchanged slice exactly as they are
+            for a in planes:
                 out = np.full(shape, 255, np.uint8)
                 out[
                     -origin[0] : a.shape[0] - origin[0],
@@ -412,7 +380,6 @@ def _save_arrays(stage, index, arrays):
 
 
 def _worker(task):
-    """Run one task in a worker; returns the per-task warnings it counted (see ``numerics.warn``)."""
     stage, index, payload = task
     with (_ROOT / "logs" / f"worker-{os.getpid()}.log").open("a", buffering=1) as log:
         with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
@@ -420,7 +387,6 @@ def _worker(task):
 
 
 def _local_field(root, record, h):
-    """The row field (h, 2) of a geometry record beyond its offset: zero, or the one it references."""
     import numpy as np
 
     if not record.get("local_field"):
@@ -430,7 +396,6 @@ def _local_field(root, record, h):
 
 
 def _slice_field(root, record, h):
-    """Where every source row of a geometry record's slice goes: its offset plus its row field."""
     import numpy as np
 
     field = np.tile(record["offset_yx"], (h, 1))
@@ -441,14 +406,12 @@ def _slice_field(root, record, h):
 
 
 def _extent(field, h, w):
-    """(lowest, highest) aligned Y and X that a slice of h x w px placed by ``field`` reaches."""
     import numpy as np
 
     return field.min(0), np.array([np.max(np.arange(h) + field[:, 0]), w - 1 + field[:, 1].max()])
 
 
 def _frame(low, high):
-    """(origin, shape) of the output frame around the extents ``low``..``high``, with a pixel to spare."""
     import numpy as np
 
     origin = np.floor(low).astype(int) - 1
@@ -456,7 +419,6 @@ def _frame(low, high):
 
 
 def _checkerboard(y0, y1, w):
-    """One colour of a checkerboard of NOISE_TILE px over rows y0..y1 and w columns (the other is ~)."""
     import numpy as np
 
     return (np.add.outer(np.arange(y0, y1) // NOISE_TILE, np.arange(w) // NOISE_TILE) % 2) == 0
@@ -472,9 +434,8 @@ def _work(stage, index, payload):
     from ._kernels.field import sample_field
 
     start = time.monotonic()
-    take_warnings()  # a failed earlier task's count does not belong to this one
+    take_warnings()
     artifacts = []
-    # Every rigid measurement is made on the slices as corrected (deformation runs first).
     if stage.startswith("far"):
         from ._kernels.dense_selection import direct_shift
         from ._kernels.regional_candidates import InsufficientSupport
@@ -484,15 +445,12 @@ def _work(stage, index, payload):
         except InsufficientSupport:
             result = dict(resolved=False, reason="insufficient_support")
     elif stage.startswith("vote"):
-        # The same pair matched band by band around its whole-image shift; on request also on
-        # two halves of the pixels with nothing in common, whose difference is the random error.
         result = _band_shifts(
             _corrected((index, index + int(stage[4:]))),
             payload["center"],
             payload["halves"],
         )
     elif stage.startswith("render"):
-        # The slices as the current geometry places them, for the band matches of one pass.
         geometry = json.loads((_ROOT / payload["geometry"]).read_text())
         field = _slice_field(_ROOT, geometry["slices"][index], _RUN["inputs"]["shape"][0])
         rows = _images((index,), _RUN["align_with"])
@@ -517,8 +475,6 @@ def _work(stage, index, payload):
             temporary.replace(path)
         result = dict(rendered=True)
     elif stage.startswith("band"):
-        # Band by band, where the later slice sits against the earlier one after the alignment so
-        # far; on request also on the two halves of the pixels, for the repeatable part.
         from ._kernels.dense_selection import direct_shift
         from ._kernels.regional_candidates import InsufficientSupport
 
@@ -550,9 +506,6 @@ def _work(stage, index, payload):
                 halves.append([match(crop, board), match(crop, ~board)])
         result = dict(shifts_yx=shifts, halves_yx=halves if payload["halves"] else None)
     elif stage in ("proposals2", "proposals"):
-        # "proposals": every pair as acquired. Padding both slices alike moves nothing, so this
-        # needs no frame and is made while the fits still run. "proposals2": the pairs with a
-        # corrected slice, again, on the slices as corrected.
         pair = (index, index + 1)
         images = _align_images(pair) if stage == "proposals" else _corrected(pair)
 
@@ -568,7 +521,6 @@ def _work(stage, index, payload):
                 ) from exc
 
         multiscale = [propose(0)]
-        # One detector in both roles: its second proposals are the same as its first.
         multiscale.append(multiscale[0] if _single() else propose(1))
         result = dict(
             patches=alg.patch_proposals(images, _RUN["xy_nm"]),
@@ -582,7 +534,6 @@ def _work(stage, index, payload):
         try:
             fitted = deformation.fit(_align_images((index - 1, index, index + 1)), _RUN["xy_nm"], worker_device())
         except ValueError as exc:
-            # A scientific fit/support failure retains the rigid result, explicitly.
             result = dict(status="fit_failed", error=str(exc))
         else:
             result = dict(
@@ -605,7 +556,6 @@ def _work(stage, index, payload):
         corrected = set(payload["corrected"])
         from .numerics import set_threads
 
-        # Few slices are settled at a time: each uses the cores the others leave idle.
         set_threads(payload["threads"])
         try:
             field, deviation, result = deformation.settle(
@@ -634,8 +584,6 @@ def _work(stage, index, payload):
         origin, shape = geometry["origin_yx"], geometry["shape_yx"]
         input_bits = bits_of(_RUN["inputs"]["dtype"])
         bits = _RUN["bits"]
-        # The aligned stack is the output, or with even spacing the intermediate the depths are
-        # estimated from and the evenly spaced stack is blended from: it keeps the fractions.
         intermediate = _RUN["even_z_nm"] is not None
         plain = input_bits == 8 and bits == 8 and not intermediate
         entries = []
@@ -648,7 +596,6 @@ def _work(stage, index, payload):
                 pixels = render(image, field, origin, shape, device=worker_device())
             else:
                 pixels = render(image, field, origin, shape, device=worker_device(), code=code)
-            # Each detector's aligned slices keep that detector's own filenames.
             path = (
                 Path(_RUN["folders"]["aligned"][str(detector)])
                 / Path(_RUN["inputs"]["slices"][index]["channels"][detector]["path"]).name
@@ -673,7 +620,6 @@ def _work(stage, index, payload):
             else:
                 expected = apply(code, values, valid)
                 if expected.dtype.kind == "f":
-                    # Two float64 evaluations of the same interpolation agree to far below 0.01.
                     matches = np.allclose(readback[y, x], expected, rtol=0, atol=0.01, equal_nan=True)
                 else:
                     matches = np.array_equal(readback[y, x], expected)
@@ -697,7 +643,6 @@ def _work(stage, index, payload):
 
 
 def _cached(root, stage, index):
-    """The verified checkpoint of a completed task, or None when the task has not completed."""
     path = root / "checkpoints" / f"{stage}-{index:07d}.json"
     if not path.exists():
         return None
@@ -713,18 +658,12 @@ def _cached(root, stage, index):
 
 
 def _stage(pool, root, stage, tasks, workers, cancel, progress, max_pending=None, failed=None, warnings=None):
-    """Run ``tasks`` on ``pool``; ``failed`` optionally returns an error raised elsewhere, which stops it.
-
-    The per-task warnings of every task, run now or completed before, are added to ``warnings``.
-    """
     start = time.monotonic()
     total, done, pending = len(tasks), 0, []
     remaining = iter(tasks)
     exhausted = False
     if progress:
         progress(stage, 0, total)
-    # Pool otherwise replaces a crashed worker and silently loses its running job.
-    # Python <=3.13 has no public worker-health API; retain these Process handles.
     processes = tuple(pool._pool)
     while not exhausted or pending:
         if any(process.exitcode is not None for process in processes):
@@ -765,7 +704,6 @@ def _stage(pool, root, stage, tasks, workers, cancel, progress, max_pending=None
 
 
 def _finish_kept(folder, files, run, window, workers):
-    """Rewrite a kept intermediate stack (fractions kept) in the output's bit depth."""
     import tifffile
 
     from .intensity import decode_intermediate
@@ -787,9 +725,6 @@ def _finish_kept(folder, files, run, window, workers):
 
 
 def _even_spacing(root, run, workers, cancel, progress, timings):
-    """Estimate slice depths from the aligned stacks of the detectors the method works on, write the
-    evenly spaced stacks of the written detectors and remove the intermediate ``unspaced`` folder;
-    return (summary for the report, slices written)."""
     from .depth import estimate_depths, export_even
 
     aligned, even = run["folders"]["aligned"], run["folders"]["even"]
@@ -797,7 +732,6 @@ def _even_spacing(root, run, workers, cancel, progress, timings):
     names = [n if names.count(n) == 1 else f"{n}_{k + 1}" for k, n in enumerate(names)]
 
     def files(k):
-        """The aligned slices of detector ``k``, in slice order (its own filenames)."""
         return [Path(s["channels"][int(k)]["path"]).name for s in run["inputs"]["slices"]]
 
     for name in ("depths", "even"):
@@ -826,9 +760,6 @@ def _even_spacing(root, run, workers, cancel, progress, timings):
                 bits=run["bits"],
                 windows=[windows.get(k) for k in written_detectors],
             )
-            # Stacks kept at the original positions are saved like the output, not as the intermediate.
-            # The export checkpoints hash the intermediate files: drop them first, so that a run stopped
-            # while a kept stack is rewritten renders it again on resume.
             for checkpoint in (root / "checkpoints").glob("export-*.json"):
                 checkpoint.unlink()
             kept = [k for k in written_detectors if not Path(aligned[k]).is_relative_to(root / "unspaced")]
@@ -856,12 +787,10 @@ def _even_spacing(root, run, workers, cancel, progress, timings):
 
 
 def _far_pairs(n):
-    """(separation, first slice) of the direct matches between slices that are not adjacent."""
     return [(k, i) for k in SEPARATIONS for i in range(0, n - k, max(1, k // 2))]
 
 
 def _noise_pairs(first):
-    """The slices, spread evenly over ``first``, on which the noise of a match is measured."""
     import numpy as np
 
     first = np.asarray(first)
@@ -871,13 +800,6 @@ def _noise_pairs(first):
 
 
 def _band_shifts(images, center, halves=False, device=None):
-    """Shift of the later slice against the earlier one in each of VOTE_BANDS equal bands of rows.
-
-    Each band (with BAND_PAD rows of its neighbours) is cut from the earlier slice, and the rows
-    that ``center`` brings onto it from the later slice; the cut pair is matched like a whole
-    pair, within VOTE_RADIUS px of ``center``. A band that cannot be matched is None. With
-    ``halves`` every band is also matched on the two colours of a checkerboard of NOISE_TILE px.
-    """
     import numpy as np
     from ._kernels.dense_selection import direct_shift
     from ._kernels.regional_candidates import InsufficientSupport
@@ -896,7 +818,6 @@ def _band_shifts(images, center, halves=False, device=None):
 
     shifts, parts = [], []
     for y0, y1 in zip(edges[:-1], edges[1:], strict=True):
-        # earlier row y lies on later row y - dy
         a0, a1 = max(y0 - BAND_PAD, 0, dy), min(y1 + BAND_PAD, h, h + dy)
         if a1 - a0 < 2 * BAND_PAD:
             shifts.append(None)
@@ -911,11 +832,6 @@ def _band_shifts(images, center, halves=False, device=None):
 
 
 def _vote(shifts):
-    """Middle value [y, x] of the bands' shifts, or None when fewer than VOTE_MIN bands matched.
-
-    Every band counts the same whatever its contrast: one strongly contrasted part of the image
-    that moves differently from the rest cannot decide where the slice goes.
-    """
     import numpy as np
 
     matched = [s for s in shifts if s is not None]
@@ -925,12 +841,6 @@ def _vote(shifts):
 
 
 def _noise(halves):
-    """Noise [y, x] in px of the matches of one separation, or None when it cannot be measured.
-
-    ``halves`` are the pairs of shifts matched on the two halves of the pixels; the noise is the
-    median size of their difference. It ranks separations and axes against each other; it is not
-    an error bar of a match on all pixels.
-    """
     import numpy as np
 
     differences = [np.subtract(a, b) for a, b in halves if a is not None and b is not None]
@@ -940,15 +850,6 @@ def _noise(halves):
 
 
 def _solve_positions(n, measurements):
-    """Slice positions that agree best with all shift measurements (i, j, shift_yx, noise_yx).
-
-    Y and X are solved separately by least squares with the first slice at zero, every
-    measurement weighted by 1 / noise of its axis. The solve is repeated with each measurement
-    down-weighted by 1 / sqrt(1 + r^2), r its residual in units of max(ROBUST_PX, 3 noise) per
-    axis: a measurement that disagrees with the others (a damaged slice, a wrong match) loses its
-    influence instead of displacing every later slice.
-    Returns (positions[n, 2], residual of every measurement in px).
-    """
     import numpy as np
     from scipy.sparse import coo_matrix
     from scipy.sparse.linalg import spsolve
@@ -977,13 +878,6 @@ def _solve_positions(n, measurements):
 
 
 def _band_deviations(shifts, n, bands):
-    """Where each band of each slice sits against the middle of its neighbours on both sides.
-
-    ``shifts[i, k]`` is the band shifts [bands, 2] (NaN where unmatched) of slice i+k against slice
-    i. For slice i and reach k the estimate is (shift(i-k, i) - shift(i, i+k)) / 2; the median over
-    k is returned. Being symmetric, it is blind to any steady trend along the stack and to inclined
-    structures: only what one slice does differently from both its sides is seen.
-    """
     import numpy as np
     import warnings
 
@@ -1002,8 +896,6 @@ def _band_deviations(shifts, n, bands):
 
 
 def _lean(placement, width):
-    """The slow drift of a placement path (n x 2): at every slice, the value at that slice of a straight
-    line fitted with Gaussian weights of ``width`` slices around it, relative to the path's mean."""
     import numpy as np
 
     n = len(placement)
@@ -1020,8 +912,6 @@ def _lean(placement, width):
 
 
 def _remove_lean(root, geometry, shape):
-    """Subtract the slow drift of the whole-slice placements (offset plus mean row field) from every
-    offset; the frame becomes the union of where the moved slices land. Returns the record."""
     import numpy as np
 
     h, w = shape
@@ -1046,13 +936,6 @@ def _remove_lean(root, geometry, shape):
 
 
 def _band_weights(full, half_a, half_b):
-    """The repeatable share [bands, 2] of the band deviations, between 0 and 1.
-
-    ``full``, ``half_a``, ``half_b`` are the deviations [slices, bands, 2] of the same slices
-    measured on all pixels and on two halves of the pixels with nothing in common. What the two
-    halves share is the deviation itself; the rest of the variance of ``full`` is noise of the
-    match. Too few measured slices leave a band unsupported: weight 0, no correction.
-    """
     import numpy as np
 
     weights = np.zeros(full.shape[1:])
@@ -1086,7 +969,6 @@ def _assemble(root, run, positions, rigid, fits, outcomes):
         )
         field = np.tile(pose, (h, 1))
         if record["status"] == "applied":
-            # The rigid shifts next to this slice were estimated on its corrected image.
             path = root / "checkpoints" / f"correct-{i:07d}.npz"
             with np.load(path) as data:
                 field = field + data["field"]
@@ -1159,42 +1041,6 @@ def align_dataset(
     cancel=None,
     progress=None,
 ):
-    """Align one detector's uint8 or uint16 TIFF stack, or two paired ones; return the completion report.
-
-    A CUDA GPU is required; without one the run stops before reading the inputs.
-
-    ``detectors`` are one or two input directories (primary first). ``align_with`` lists the detectors
-    (indices) the method works on, default all; with one, it takes both roles of the method. ``output``
-    is the run's own directory (record, checkpoints, logs). ``outputs`` maps the index of every detector
-    to write to its directory (default: every detector, in ``output`` under its input folder name).
-
-    With ``z_nm`` (the nominal thickness of one milling step) the depth of every slice is estimated from
-    the aligned stacks of the ``align_with`` detectors and the stacks resampled to evenly spaced depths
-    are written (``depths.json``); ``unspaced_outputs`` then optionally maps written detectors to
-    directories that keep their stack at the original slice positions too. Without ``z_nm`` only the
-    aligned stack at the original slice positions is written.
-
-    ``xy_nm`` is the stored (square) pixel size and ``z_nm`` the nominal milling step, in nm; the
-    method was validated at 1 and 5 nm pixels. ``fine_fit`` refines accepted deformations row by
-    row (default: on for pixels of at most 2 nm).
-
-    ``deformations``, ``multi_separation`` (solve all positions from direct matches at several
-    separations, band by band; off: positions add up the adjacent whole-image shifts) and
-    ``band_correction`` switch those steps; ``remove_lean`` (off by default) subtracts the slow drift
-    of the slice positions, a local straight line over about 300 slices, from the result: whether
-    that drift is sample motion or apparent depends on the sample. ``keep_clipped`` (off by default)
-    lets the rigid proposals use pixels at <=1 or >=254, which they otherwise treat like padding
-    together with every pixel within 12 px; detectors with many scattered clipped pixels (ESB)
-    can otherwise leave nothing to compare. ``constants`` overrides method constants (see
-    ``settings.CONSTANTS``). Defaults are the validated method. ``compress`` writes the TIFFs with
-    lossless deflate (off by default). ``bits`` is the saved bit depth, 8 or 16 (default: the input's):
-    8-bit input saved as 16-bit is stored ×257; 16-bit input saved as 8-bit is stretched with its
-    intensity window. 16-bit input is measured on an 8-bit version made with that window (the
-    ``window_quantiles`` of each detector's valid pixels) and rendered from the 16-bit originals.
-    ``cancel`` is an optional zero-argument predicate. ``progress(stage, done,
-    total)`` executes in the caller. Call from a guarded main when using spawn.
-    Existing output is never replaced without explicit overwrite of a directory this runner wrote.
-    """
     from . import settings as method_settings
 
     values = method_settings.checked(constants)
@@ -1227,8 +1073,6 @@ def align_dataset(
 
 
 def _windows(inventory, root, align_with, outputs, bits, quantiles, resume, cancel):
-    """Intensity windows of 16-bit input, by detector: of the detectors the method measures, and of
-    the written ones when they are saved as 8-bit. None for 8-bit input. A resumed run keeps its own."""
     if inventory["dtype"] == "uint8":
         return None
     previous = root / "run.json"
@@ -1252,7 +1096,6 @@ def _windows(inventory, root, align_with, outputs, bits, quantiles, resume, canc
 
 
 def _validate_claim(folder, root, overwrite, resume):
-    """Validate that ``folder`` can be claimed before any existing output or ``root`` is deleted."""
     if folder.is_symlink():
         raise ValueError(f"Output directory cannot be a symbolic link: {folder}")
     if folder.exists() and not folder.is_relative_to(root):
@@ -1271,7 +1114,6 @@ def _validate_claim(folder, root, overwrite, resume):
 
 
 def _claim(folder, root, overwrite, resume):
-    """Prepare a stack directory of this run: new, or one an alignment run wrote (replaced or resumed)."""
     _validate_claim(folder, root, overwrite, resume)
     if folder.exists() and not folder.is_relative_to(root) and overwrite:
         shutil.rmtree(folder)
@@ -1347,7 +1189,6 @@ def _align(
     if raw_output.is_symlink():
         raise ValueError("Output cannot be a symbolic link")
     root = raw_output.resolve()
-    # Where every stack goes.
     if outputs is None:
         names = [folder.name for folder in folders]
         outputs = {k: root / (name if names.count(name) == 1 else f"{name}_{k + 1}") for k, name in enumerate(names)}
@@ -1370,7 +1211,6 @@ def _align(
         aligned = dict(outputs)
         even = {}
     else:
-        # The depth needs the aligned stacks of the detectors the method works on.
         aligned = {
             k: unspaced_outputs.get(k, root / "unspaced" / f"detector{k + 1}")
             for k in sorted(set(outputs) | set(align_with))
@@ -1386,7 +1226,6 @@ def _align(
         if any(target == p or target in p.parents or p in target.parents for p in input_paths):
             raise ValueError("Output must not overlap any input directory or input file")
     if root.exists() and not resume and not overwrite:
-        # Checked again under the lock; here so that a 16-bit stack is not read for a run that cannot start.
         raise FileExistsError(f"Output exists: {root}; use resume or explicit overwrite")
     windows = _windows(inventory, root, align_with, outputs, bits, window_quantiles, resume, cancel)
     run = _identity(
@@ -1413,7 +1252,6 @@ def _align(
     )
     cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
     if workers is None:
-        # Conservative per-worker allowance; no whole-volume image allocation.
         available = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
         try:
             available = next(
@@ -1433,7 +1271,6 @@ def _align(
             cpus = min(cpus, len(physical))
         except (OSError, AttributeError, StopIteration, ValueError):
             pass
-        # Respect Linux container limits as well as the host's free memory.
         try:
             cgroup = Path("/sys/fs/cgroup")
             limit = (cgroup / "memory.max").read_text().strip()
@@ -1443,9 +1280,8 @@ def _align(
             if quota != "max":
                 cpus = min(cpus, max(1, int(quota) // int(period)))
         except (OSError, ValueError):
-            pass  # Non-cgroup hosts use the affinity and memory estimates above.
+            pass
         allowance = max(2 << 30, inventory["shape"][0] * inventory["shape"][1] * 160)
-        # Twelve workers per device when the slices are small enough (see the memory rule below).
         limit = torch.cuda.device_count() * 12
         workers = max(1, min(limit, cpus, len(inventory["slices"]), available // allowance))
     if not isinstance(workers, int) or workers < 1:
@@ -1467,7 +1303,6 @@ def _align(
                     raise ValueError("Resume requires identical inputs, settings, numerical versions and code")
         elif resume:
             raise FileNotFoundError(f"No run to resume: {root}")
-        # Validate every destination before deleting root or any earlier destination.
         for folder in destinations:
             _validate_claim(folder, root, overwrite, resume)
         if root.exists() and overwrite:
@@ -1488,9 +1323,6 @@ def _align(
         try:
             cuda_env = resources.enter_context(_gpu_sharing(root))
             context = multiprocessing.get_context("spawn")
-            # A worker needs about 320 bytes of device memory per pixel of a slice at its peak
-            # (2.6 GiB for 2000 x 4064). No more workers share a device than fit in 80% of it
-            # (the rest is their fixed overhead), and each keeps its cache within its share.
             devices = torch.cuda.device_count()
             memory = min(torch.cuda.get_device_properties(i).total_memory for i in range(devices))
             need = max(1 << 30, inventory["shape"][0] * inventory["shape"][1] * 320)
@@ -1506,7 +1338,7 @@ def _align(
             n = len(inventory["slices"])
 
             early = dict(thread=None, error=None, pool=None, warnings=collections.Counter())
-            counted = collections.Counter()  # per-task warnings of every stage (numerics.warn)
+            counted = collections.Counter()
 
             def stage(name, tasks):
                 timings[name] = _stage(
@@ -1518,7 +1350,6 @@ def _align(
                     cancel,
                     progress,
                     max_pending=workers if name not in ("fit", "correct") else None,
-                    # The early proposals run beside these stages; their error stops them at once.
                     failed=lambda: early["error"],
                     warnings=counted,
                 )
@@ -1575,8 +1406,6 @@ def _align(
                 return unresolved
 
             fits, outcomes, applied = {}, {}, []
-            # Proposals of every pair as acquired are made on spare cores while the fits, which
-            # wait on the devices, run; pairs with a corrected slice are proposed again later.
             spare = min(workers, len(os.sched_getaffinity(0)) - workers)
             if deformations and spare >= 8:
                 import threading
@@ -1601,7 +1430,7 @@ def _align(
                             max_pending=spare,
                             warnings=early["warnings"],
                         )
-                    except BaseException as error:  # reported by the main thread
+                    except BaseException as error:
                         early["error"] = error
 
                 early["thread"] = threading.Thread(target=propose_early, daemon=True)
@@ -1609,8 +1438,6 @@ def _align(
             if deformations:
                 stage("fit", [(i, None) for i in range(1, n - 1)])
                 fits = {i: load("fit", i) for i in range(1, n - 1)}
-                # Strongest first: a slice waits while a stronger accepted slice within two
-                # slices of it is undecided, and then sees that slice as it was corrected.
                 waiting = {i for i, r in fits.items() if r["status"] == "accepted"}
                 strength = {i: (fits[i]["best_band_reduction"], -i) for i in waiting}
                 spent = dict(seconds=0.0, tasks=0)
@@ -1648,8 +1475,6 @@ def _align(
                     waiting -= set(wave)
                 timings["correct"] = spent
                 applied.sort()
-            # The frame in which every rigid measurement is made: corrected slices rendered with
-            # their field, all slices padded alike.
             import numpy as np
 
             h, w = inventory["shape"]
@@ -1688,8 +1513,6 @@ def _align(
             )
             rigid = [load("rigid", i) for i in range(n - 1)]
             unresolved = require_resolved(rigid)
-            # Slices further apart are matched directly around the shift the adjacent pairs add
-            # up to, and all positions are solved together.
             chain = np.vstack([np.zeros(2), np.cumsum([r["shift_yx"] for r in rigid], axis=0)])
             if multi_separation:
                 far = _far_pairs(n)
@@ -1702,10 +1525,6 @@ def _align(
                         spent = {key: spent[key] + done[key] for key in spent}
                 timings["far"] = spent
                 far_records = [dict(load(f"far{k}", i), first=i, second=i + k) for k, i in far]
-                # Every shift is measured again band by band and replaced by the middle value of the
-                # bands, so that each part of the image counts the same. How noisy that value is at
-                # each separation and along each axis is measured on this stack (the same on two
-                # halves of the pixels): every measurement is weighted by it.
                 noise, spent = {}, dict(seconds=0.0, tasks=0)
                 for k in (1, *SEPARATIONS):
                     records = (
@@ -1736,7 +1555,7 @@ def _align(
                             halves.append([_vote([b[c] for b in bands["halves_yx"]]) for c in (0, 1)])
                     noise[k] = _noise(halves)
                 timings["vote"] = spent
-                if noise[1] is None:  # too few slices to measure: adjacent pairs alone, equal weights
+                if noise[1] is None:
                     noise = {1: [1.0, 1.0]}
                 measurements = [
                     (
@@ -1764,8 +1583,6 @@ def _align(
                     record["disagreement_px"] = float(value)
                 for record, value in zip(used_far, residual[n - 1 :], strict=True):
                     record["disagreement_px"] = float(value)
-                # Whether shifts add up: two matches k apart against the match 2k apart. A mean far
-                # from zero is a systematic difference between separations, which weights cannot remove.
                 by = {(r["first"], r["second"]): r["shift_yx"] for r in far_records if r["resolved"]}
                 by.update({(i, i + 1): r["shift_yx"] for i, r in enumerate(rigid) if r["resolved"]})
                 closure = {}
@@ -1793,7 +1610,6 @@ def _align(
                     ),
                 )
             else:
-                # Positions add up the adjacent whole-image shifts (steps 2-4 only).
                 positions = chain
                 for record in rigid:
                     record["disagreement_px"] = 0.0
@@ -1807,10 +1623,6 @@ def _align(
                     ),
                 )
             geometry = _assemble(root, run, positions, rigid, fits, outcomes)
-            # A slice can be stretched against its neighbours (the image is scanned row by row
-            # while the sample drifts): band by band, what a slice does differently from both its
-            # sides is measured on the aligned slices and removed as a smooth change of shift from
-            # top to bottom, scaled by its repeatable share. Coarse bands first, then finer ones.
             (root / "bands").mkdir(exist_ok=True)
             band_report, spent = [], dict(seconds=0.0, tasks=0)
 
@@ -1893,14 +1705,13 @@ def _align(
                     for axis in (0, 1):
                         ok = np.isfinite(deviation[i, :, axis]) & (weights[:, axis] > 0)
                         if ok.sum() >= 2:
-                            # measured as a shift: opposite in sign to the field (see render)
                             change[:, axis] = np.interp(
                                 row,
                                 centres[ok],
                                 weights[ok, axis] * deviation[i, ok, axis],
                             )
                     if np.any(np.diff(np.arange(h) + local[:, 0] + change[:, 0]) <= 0):
-                        change[:], kept = 0, kept + 1  # would fold rows: left as it is
+                        change[:], kept = 0, kept + 1
                     if change.any():
                         local = local + change
                         path = root / "checkpoints" / f"bands{number}-{i:07d}.npz"
@@ -1927,13 +1738,10 @@ def _align(
             timings["bands"] = spent
             _write(root / "bands.json", dict(passes=band_report))
             if remove_lean:
-                # Optional, off by default: whether the slow drift is sample motion or apparent
-                # depends on the sample (docs/methods/paired-alignment.md).
                 _write(root / "lean.json", _remove_lean(root, geometry, inventory["shape"]))
             _write(root / "geometry.json", geometry)
             shutil.rmtree(root / "bands")
             stage("export", [(i, None) for i in range(n)])
-            # Confirm inputs did not change after their last worker read.
             for item in inventory["slices"]:
                 for record in item["channels"]:
                     if _stat(Path(record["path"])) != record["stat"]:
@@ -1954,12 +1762,8 @@ def _align(
                     outcomes[i].get("refinement", {}).get("status") == "fine_fit_failed" for i in applied
                 ),
                 fields_at_search_boundary=sum(r.get("search_boundary", False) for r in geometry["slices"]),
-                # Per-task problems the run continued past (see the worker logs):
-                # error measurements redone on the CPU because a GPU ran out of memory,
                 row_errors_recomputed_on_cpu=counted["row_errors_recomputed_on_cpu"],
-                # matches left at their Lanczos shift because the lowest-error step failed,
                 lowest_error_failed=counted["lowest_error_failed"],
-                # corrected slices not checked against the slices two away.
                 two_away_check_skipped=counted["two_away_check_skipped"],
             )
             report = dict(

@@ -1,14 +1,3 @@
-"""Squared error per source row between a slice and its two neighbours, for row fields.
-
-The error of one pixel is integrated over every sub-pixel position of its unit cell, with
-BOTH images bilinearly interpolated. Interpolating only one image averages its noise, so a
-field whose fractional part is near one half would look better than a whole-pixel shift
-even when it aligns nothing; integrating over the cell makes the noise contribution the
-same for every displacement. Within one row a row field is a single shift, the squared
-difference is piecewise quadratic in the position, and two Gauss points per piece per axis
-integrate it exactly.
-"""
-
 import numpy as np
 
 from ..numerics import valid_mask, warn
@@ -17,7 +6,6 @@ _GAUSS = 1 / (2 * np.sqrt(3))
 
 
 def _nodes(delta):
-    """Per row: four positions in [0, 1) with weights, split where the neighbour's sample crosses a pixel."""
     cut = (-delta) % 1.0
     lo = np.stack([np.zeros_like(cut), cut], 1)
     hi = np.stack([cut, np.ones_like(cut)], 1)
@@ -29,7 +17,6 @@ def _nodes(delta):
 
 
 def _shift_columns(torch, source, shift, out):
-    """out[y, x] = source[y, x + shift[y]]; positions outside the image are zero (False)."""
     width = source.shape[1]
     out.zero_()
     for value in torch.unique(shift).tolist():
@@ -41,21 +28,6 @@ def _shift_columns(torch, source, shift, out):
 
 
 def row_errors(images, fields, outer, checking, device, single=False):
-    """Error sums per row of the middle slice, for every field, on identical pixels.
-
-    images: [[previous, middle, next] InLens, [previous, middle, next] ESB].
-    fields: {name: (H, 2) YX displacement of the middle slice relative to the previous one};
-    relative to the next slice it is the field minus `outer`.
-    checking: (H, W) bool, the held-out pixels.
-
-    Returns sums[side, channel, field, part, row] and counts[side, part, row]. Parts 0 and 1
-    are the checking pixels in alternating 256-column tiles; part 2 is every valid pixel.
-    A pixel counts only if it is valid, with all its interpolation neighbours, in the middle
-    slice and in the neighbour under every field.
-
-    When the CUDA ``device`` runs out of memory (another job filled it), the same arithmetic is
-    done on the CPU, only slower; that is printed to the worker log and counted as a warning.
-    """
     import torch
 
     from ..numerics import gpu_slot
@@ -72,11 +44,9 @@ def row_errors(images, fields, outer, checking, device, single=False):
 
 def _row_errors(torch, images, fields, outer, checking, device, single=False):
     h, w = images[0][1].shape
-    # Single precision only where the result screens; decisions and applied fields use double.
     real = torch.float32 if single else torch.float64
 
     def tensor(array, dtype=real):
-        # Upload the bytes and convert on the device: the same numbers, less CPU work.
         return torch.as_tensor(np.ascontiguousarray(array), device=device).to(dtype)
 
     names = list(fields)
@@ -100,7 +70,7 @@ def _row_errors(torch, images, fields, outer, checking, device, single=False):
             field = np.asarray(fields[name], float) - (outer if index == 2 else 0)
             (uy, wy), (ux, wx) = _nodes(field[:, 0]), _nodes(field[:, 1])
             base = np.floor(field[:, 1])
-            step = np.floor(ux + field[:, 1][:, None]) - base[:, None]  # 0 or 1
+            step = np.floor(ux + field[:, 1][:, None]) - base[:, None]
             base_t = tensor(base, torch.long)
             inside = (columns[None, :] + base_t[:, None] >= 0) & (
                 columns[None, :] + base_t[:, None] + 1 + tensor(step.max(1), torch.long)[:, None] <= w - 1
@@ -119,7 +89,6 @@ def _row_errors(torch, images, fields, outer, checking, device, single=False):
                     _shift_columns(torch, rows_ok, base_t + k, tap)
                     common &= tap if k < 2 else tap | ~needs_third
                 for channel in (0, 1):
-                    # Whole-image buffers are reused in place: fresh allocations dominate the cost on a CPU.
                     torch.index_select(neighbour[channel], 0, upper, out=blended).mul_(1 - fy)
                     blended.addcmul_(
                         torch.index_select(neighbour[channel], 0, lower, out=scratch),

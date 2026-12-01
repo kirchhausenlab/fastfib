@@ -127,7 +127,6 @@ export default function ServerDirectoryPicker({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [bookmarkedDirs, setBookmarkedDirs] = useState<string[]>(() => readStoredBookmarkedDirs());
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
-  // A bookmark that could not be opened; it is kept, with an offer to remove it.
   const [failedBookmark, setFailedBookmark] = useState<string | null>(null);
 
   const loadedPagesRef = useRef<Set<number>>(new Set());
@@ -460,7 +459,6 @@ export default function ServerDirectoryPicker({
 
   const navigateToBookmarkedDir = useCallback(
     async (bookmarkedPath: string) => {
-      // A failure is shown in the listing; the bookmark stays until it is removed by hand.
       const result = await navigateTo(bookmarkedPath);
       if (!result.ok && result.cancelled) return;
       setBookmarksOpen(false);
@@ -474,7 +472,6 @@ export default function ServerDirectoryPicker({
     setBookmarksOpen(false);
   }, [open, currentPath]);
 
-  // Opening an entry (double-click, or Enter on it): go into a folder, or choose a file.
   const openEntry = (item: { path: string; isDir: boolean }) => {
     if (item.isDir) void navigateTo(item.path);
     else if (selectionMode === "file") onSelect(item.path);
@@ -713,7 +710,6 @@ export default function ServerDirectoryPicker({
                     }}
                     onDoubleClick={() => openEntry(item)}
                     onKeyDown={(event) => {
-                      // Enter opens, as a double-click does; Space selects, as a click does.
                       if (event.key === "Enter") {
                         event.preventDefault();
                         openEntry(item);

@@ -1,9 +1,3 @@
-"""Filesystem roots: the folders the server may read and write, and the one check of a requested path.
-
-``FASTFIB_FS_ROOTS`` lists the allowed roots (``os.pathsep``-separated); unset means ``/``. Every path a
-request names goes through :func:`require_path`.
-"""
-
 from __future__ import annotations
 
 import os
@@ -22,7 +16,6 @@ PathKind = Literal["dir", "file", "any"]
 @dataclass(frozen=True)
 class FsRoots:
     roots: list[Path]
-    # Configured entries that are not absolute, existing folders.
     invalid: list[str]
 
 
@@ -56,17 +49,14 @@ def configured_fs_roots() -> FsRoots:
 
 
 def resolve_path(path_text: str) -> Path:
-    """``path_text`` with ``~`` expanded and every symlink resolved."""
     return Path(os.path.realpath(Path(path_text).expanduser()))
 
 
 def root_of(path: Path, roots: Sequence[Path]) -> Path | None:
-    """The root that holds the resolved ``path``, or None."""
     return next((root for root in roots if path.is_relative_to(root)), None)
 
 
 def filter_paths_within_roots(paths: Sequence[Path], roots: Sequence[Path] | None) -> list[Path]:
-    """Keep only paths whose resolved target lies within ``roots`` (skips escaping symlinks)."""
     if roots is None:
         return list(paths)
     kept: list[Path] = []
@@ -83,16 +73,10 @@ def filter_paths_within_roots(paths: Sequence[Path], roots: Sequence[Path] | Non
 
 
 class PathRejected(HTTPException):
-    """A requested path that :func:`require_path` refused; ``detail`` says why."""
+    pass
 
 
 def require_path(path_text: str, roots: Sequence[Path] | None, kind: PathKind, label: str) -> Path:
-    """The resolved path of ``path_text``, or :class:`PathRejected`.
-
-    The path must be absolute and lie inside one of ``roots`` (``None``: no roots, for command-line
-    use, where relative paths are allowed too). ``kind`` "dir" or "file" also requires an existing
-    folder or file; "any" checks only where the path is.
-    """
     if "\x00" in path_text:
         raise PathRejected(status_code=400, detail=f"{label} is not a valid path (NUL byte).")
     if roots is not None and not Path(path_text).expanduser().is_absolute():
@@ -115,8 +99,6 @@ def require_path(path_text: str, roots: Sequence[Path] | None, kind: PathKind, l
 
 
 def outputs_overlap_problem(outputs: Iterable[Path], inputs: Iterable[Path]) -> str | None:
-    """Why outputs cannot be written: one is, contains or lies inside an input folder (overwriting it
-    would delete input data). All paths resolved."""
     inputs = list(inputs)
     for target in outputs:
         for directory in inputs:
@@ -126,7 +108,6 @@ def outputs_overlap_problem(outputs: Iterable[Path], inputs: Iterable[Path]) -> 
 
 
 def no_roots_message() -> str:
-    """Why no path is allowed when ``FASTFIB_FS_ROOTS`` names no usable folder."""
     configured = configured_fs_roots()
     if configured.invalid:
         listed = ", ".join(repr(text) for text in configured.invalid)

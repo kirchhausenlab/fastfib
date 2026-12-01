@@ -1,6 +1,10 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+import math
+
 import torch
 import torch.nn as nn
-import math
 
 
 def _validate_ndim(dim: int) -> int:
@@ -21,9 +25,18 @@ def _as_nd_kernel_size(kernel_size, ndim: int) -> tuple[int, ...]:
     return values
 
 
-class LayerNormChannelsLast(nn.Module):
-    """Apply LayerNorm over channels for NCHW/NCDHW tensors."""
+def _config_get(config, key: str, *default):
+    if isinstance(config, Mapping):
+        return config.get(key, *default) if default else config[key]
+    return getattr(config, key, *default) if default else getattr(config, key)
 
+
+def decoder_feature_channels(chs_hidden: int, depth: int) -> list[int]:
+    channels = [int(chs_hidden) * (2**d) for d in range(int(depth) + 1)]
+    return list(reversed(channels[:-1]))
+
+
+class LayerNormChannelsLast(nn.Module):
     def __init__(self, channels: int, eps: float = 1e-6, affine: bool = True):
         super().__init__()
         self.norm = nn.LayerNorm(channels, eps=eps, elementwise_affine=affine)
@@ -229,10 +242,6 @@ class DoubleConvBlock(nn.Module):
             cond_dim=cond_dim,
         )
 
-    def zero_init_conditioning(self) -> None:
-        self.block1.zero_init_conditioning()
-        self.block2.zero_init_conditioning()
-
     def forward(self, x: torch.Tensor, cond: torch.Tensor | None = None) -> torch.Tensor:
         x = self.block1(x, cond)
         x = self.block2(x, cond)
@@ -258,9 +267,6 @@ class EncoderBlock(nn.Module):
             kernel_size=kernel_size,
             cond_dim=cond_dim,
         )
-
-    def zero_init_conditioning(self) -> None:
-        self.conv.zero_init_conditioning()
 
     def forward(self, x: torch.Tensor, cond: torch.Tensor | None = None) -> torch.Tensor:
         x = self.down(x)
@@ -297,9 +303,6 @@ class DecoderBlock(nn.Module):
             cond_dim=cond_dim,
         )
 
-    def zero_init_conditioning(self) -> None:
-        self.conv.zero_init_conditioning()
-
     def forward(
         self,
         x: torch.Tensor,
@@ -325,12 +328,12 @@ class BaseUNetPath(nn.Module):
         self.ndim = _validate_ndim(dim)
         conv_cls = nn.Conv2d if self.ndim == 2 else nn.Conv3d
 
-        self.chs_in = args.chs_in
-        self.chs_out = args.chs_out
-        self.chs_hidden = args.chs_hidden
-        self.depth = args.depth
-        self.kernel_size = _as_nd_kernel_size(args.kernel_size, self.ndim)
-        self.condition_on_input_stats = bool(getattr(args, "condition_on_input_stats", True))
+        self.chs_in = _config_get(args, "chs_in")
+        self.chs_out = _config_get(args, "chs_out")
+        self.chs_hidden = _config_get(args, "chs_hidden")
+        self.depth = _config_get(args, "depth")
+        self.kernel_size = _as_nd_kernel_size(_config_get(args, "kernel_size"), self.ndim)
+        self.condition_on_input_stats = bool(_config_get(args, "condition_on_input_stats", True))
         self.cond_dim = 4 * self.chs_hidden
         self.block_cond_dim = self.cond_dim if self.condition_on_input_stats else None
         self.global_conditioning = InputStatsOnlyConditioning(
@@ -348,65 +351,51 @@ class BaseUNetPath(nn.Module):
 
         channels = [self.chs_hidden * (2**d) for d in range(self.depth + 1)]
         self.channels = channels
-        self.decoder_feature_channels = list(reversed(channels[:-1]))
-        self.encoders = nn.ModuleList()
-        for in_channels, out_channels in zip(channels[:-1], channels[1:]):
-            self.encoders.append(
-                EncoderBlock(
-                    self.ndim,
-                    in_channels,
-                    out_channels,
-                    self.kernel_size,
-                    cond_dim=self.block_cond_dim,
-                )
+        self.decoder_feature_channels = decoder_feature_channels(self.chs_hidden, self.depth)
+        self.encoders = nn.ModuleList(
+            EncoderBlock(
+                self.ndim,
+                in_channels,
+                out_channels,
+                self.kernel_size,
+                cond_dim=self.block_cond_dim,
             )
+            for in_channels, out_channels in zip(channels[:-1], channels[1:])
+        )
 
         self.bottleneck = nn.ModuleList(
-            [
-                DoubleConvBlock(
-                    self.ndim,
-                    channels[-1],
-                    channels[-1],
-                    kernel_size=self.kernel_size,
-                    cond_dim=self.block_cond_dim,
-                ),
-                DoubleConvBlock(
-                    self.ndim,
-                    channels[-1],
-                    channels[-1],
-                    kernel_size=self.kernel_size,
-                    cond_dim=self.block_cond_dim,
-                ),
-            ]
+            DoubleConvBlock(
+                self.ndim,
+                channels[-1],
+                channels[-1],
+                kernel_size=self.kernel_size,
+                cond_dim=self.block_cond_dim,
+            )
+            for _ in range(2)
         )
 
         self.decoders = nn.ModuleList()
         x_channels = channels[-1]
-        for skip_channels in reversed(channels[:-1]):
-            out_channels = skip_channels
+        for skip_channels in self.decoder_feature_channels:
             self.decoders.append(
                 DecoderBlock(
                     self.ndim,
                     x_channels,
                     skip_channels,
-                    out_channels,
+                    skip_channels,
                     self.kernel_size,
                     cond_dim=self.block_cond_dim,
                 )
             )
-            x_channels = out_channels
+            x_channels = skip_channels
 
         self.out_conv = conv_cls(channels[0], self.chs_out, kernel_size=1)
         self.zero_init_conditioning()
 
     def zero_init_conditioning(self) -> None:
-        self.in_conv.zero_init_conditioning()
-        for encoder in self.encoders:
-            encoder.zero_init_conditioning()
-        for bottleneck in self.bottleneck:
-            bottleneck.zero_init_conditioning()
-        for decoder in self.decoders:
-            decoder.zero_init_conditioning()
+        for module in self.modules():
+            if isinstance(module, ConvBlock):
+                module.zero_init_conditioning()
 
     def _validate_input_shape(self, x: torch.Tensor) -> None:
         expected_rank = self.ndim + 2
@@ -418,11 +407,7 @@ class BaseUNetPath(nn.Module):
         if factor <= 1:
             return
 
-        if self.ndim == 2:
-            dim_names = ("H", "W")
-        else:
-            dim_names = ("D", "H", "W")
-
+        dim_names = ("H", "W") if self.ndim == 2 else ("D", "H", "W")
         invalid = [f"{name}={size}" for name, size in zip(dim_names, spatial) if size % factor != 0]
         if invalid:
             raise ValueError(
@@ -437,10 +422,7 @@ class BaseUNetPath(nn.Module):
         input_stats: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, list[torch.Tensor]]:
         self._validate_input_shape(x)
-        cond = self.global_conditioning(
-            input_stats,
-            batch_size=x.shape[0],
-        )
+        cond = self.global_conditioning(input_stats, batch_size=x.shape[0])
         x = self.in_conv(x, cond)
 
         skips = []
@@ -547,22 +529,21 @@ class DirectDeblurDecoder(nn.Module):
             cond_dim=self.cond_dim,
         )
 
-        self.blocks = nn.ModuleList()
-        for in_channels, guide_channel, out_channels in zip(
-            self.deblur_channels[:-1],
-            self.guide_channels[1:],
-            self.deblur_channels[1:],
-        ):
-            self.blocks.append(
-                DeblurDecoderBlock(
-                    self.ndim,
-                    in_channels,
-                    guide_channel,
-                    out_channels,
-                    kernel_size=self.kernel_size,
-                    cond_dim=self.cond_dim,
-                )
+        self.blocks = nn.ModuleList(
+            DeblurDecoderBlock(
+                self.ndim,
+                in_channels,
+                guide_channel,
+                out_channels,
+                kernel_size=self.kernel_size,
+                cond_dim=self.cond_dim,
             )
+            for in_channels, guide_channel, out_channels in zip(
+                self.deblur_channels[:-1],
+                self.guide_channels[1:],
+                self.deblur_channels[1:],
+            )
+        )
 
         final_channels = self.deblur_channels[-1]
         self.final_conv = DoubleConvBlock(

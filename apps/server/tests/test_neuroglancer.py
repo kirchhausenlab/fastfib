@@ -265,10 +265,8 @@ class NeuroglancerValidationTests(unittest.TestCase):
                     allowed_roots=[root],
                 )
 
-            # Touching the far corner fits: x 6+4 = 10, y 5+3 = 8, z 2+2 = 4.
             fits = validate((6, 5, 2))
             too_far = validate((7, 5, 2))
-            # A smaller layer without an offset sits at the origin.
             at_origin = validate((0, 0, 0))
 
         self.assertTrue(fits.valid, fits.reasons)
@@ -402,7 +400,6 @@ class NeuroglancerValidationTests(unittest.TestCase):
                     boxes=(BoxInput(name="crop", offset_xyz=offset_xyz, size_xyz=(4, 3, 2)),),
                 )
 
-            # Touching the far corner fits: x 6+4 = 10, y 5+3 = 8, z 2+2 = 4.
             fits = validate_conversion_input(request((6, 5, 2)), library_root=root / "ng", allowed_roots=[root])
             too_far = validate_conversion_input(request((7, 5, 2)), library_root=root / "ng", allowed_roots=[root])
             with patch("fastfib_server.neuroglancer.validation.read_tiff_metadata") as read_metadata:
@@ -417,7 +414,6 @@ class NeuroglancerValidationTests(unittest.TestCase):
         )
         payload = validation_to_json(fits)
         self.assertEqual(payload["boxes"], [{"name": "crop", "xyzOffset": [6, 5, 2], "xyzShape": [4, 3, 2]}])
-        # Colors are stored lowercase, and only on the layer that has one.
         self.assertEqual([layer["color"] for layer in payload["layers"]], [None, "#f28c28"])
         self.assertFalse(too_far.valid)
         self.assertIn("Box 'crop': XYZ size [4, 3, 2] at offset [7, 5, 2] ends at [11, 8, 4]", too_far.reasons[0])
@@ -541,10 +537,8 @@ class NeuroglancerCatalogTests(unittest.TestCase):
                 patch.object(Path, "home", return_value=home),
             ):
                 self.assertEqual(api_module.get_library_root(), lab)
-                # The setting, when present, decides.
                 with patch.dict(os.environ, {"FASTFIB_NEUROGLANCER_ROOT": str(home)}):
                     self.assertEqual(api_module.get_library_root(), home)
-                # A machine without the lab folder uses the user's own.
                 lab.rmdir()
                 self.assertEqual(api_module.get_library_root(), home / "FastFIB" / "neuroglancer")
 
@@ -608,7 +602,6 @@ class NeuroglancerCatalogTests(unittest.TestCase):
             modified_asc = select(sort="updated", order="asc")
             modified_desc = select(sort="updated", order="desc")
 
-        # Not ready: left out. Unreadable or of another schema: reported, with why.
         self.assertEqual([item["slug"] for item in ready_items], ["old_ds", "ready_ds"])
         self.assertEqual([entry["datasetId"] for entry in unreadable], ["ignored", "v1_ds"])
         self.assertIn("Expecting property name", unreadable[0]["error"])
@@ -769,7 +762,6 @@ class NeuroglancerRangeServingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             ds = root / "ds"
-            # Files are served from the export's .zarr folder; the TIFF copies beside it are not.
             zarr_root(ds).mkdir(parents=True)
             (zarr_root(ds) / "blob.bin").write_bytes(b"0123456789")
             (root / "ds" / "ds_tiff").mkdir()
@@ -813,7 +805,6 @@ class NeuroglancerRangeServingTests(unittest.TestCase):
             self.assertEqual(options.status_code, 204)
             self.assertNotIn("cache-control", full.headers)
             self.assertEqual(cover.headers["cache-control"], "no-cache")
-            # Other origins may read the data only when the server is told to allow one.
             for response in (full, head, partial, options):
                 self.assertNotIn("access-control-allow-origin", response.headers)
             self.assertNotIn("Access-Control-Allow-Origin", invalid_cm.exception.headers)
@@ -922,7 +913,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
                 convert_dataset(request, library_root=library_root, allowed_roots=[root])
             self.assertEqual((foreign / "notes.txt").read_text(), "not a dataset")
 
-            # Folder turned foreign after validation (the job waited in the queue): still not replaced.
             other = replace(request, output_slug="late")
             validation = validate_conversion_input(other, library_root=library_root, allowed_roots=[root])
             self.assertTrue(validation.valid)
@@ -940,7 +930,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
             raw = root / "raw"
             _write_stack(raw, [np.zeros((8, 8), dtype=np.uint8)])
             layers = [LayerInput(name="raw", kind="image", source_dir=str(raw))]
-            # Saved as the source folder itself, inside the source folder, and around it.
             for library_root, slug in ((root, "raw"), (raw, "inside"), (root.parent, root.name)):
                 with self.subTest(library_root=library_root, slug=slug):
                     request = replace(_request(root, layers=layers, slug=slug), overwrite=True)
@@ -964,7 +953,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
             final_dir = library_root / "swap"
             (final_dir / "old_marker.txt").write_text("old dataset")
 
-            # The move of the new dataset into place fails: the old one is back, complete.
             real_replace = Path.replace
 
             def failing_replace(self: Path, target):
@@ -979,13 +967,11 @@ class NeuroglancerConversionTests(unittest.TestCase):
             self.assertTrue(manifest_path(final_dir).is_file())
             self.assertEqual(list(library_root.glob(".swap.*")), [])
 
-            # A successful overwrite leaves only the new dataset.
             convert_dataset(replace(request, overwrite=True), library_root=library_root, allowed_roots=[root])
             self.assertFalse((final_dir / "old_marker.txt").exists())
             self.assertTrue(manifest_path(final_dir).is_file())
             self.assertEqual(list(library_root.glob(".swap.*")), [])
 
-            # A conversion killed between the two renames left the old dataset aside: it is put back.
             aside = library_root / ".swap.replaced.1.1"
             real_replace(final_dir, aside)
             convert_module._recover_replaced_datasets(library_root, "swap", final_dir)
@@ -1032,7 +1018,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
             first = convert_dataset(request, library_root=library_root, allowed_roots=[root])
             self.assertEqual((first["description"], first["hashtags"]), ("First *notes*.", ["#mito"]))
 
-            # A new description replaces the old one; hashtags left empty keep the existing ones.
             second = convert_dataset(
                 replace(request, overwrite=True, description="Second notes.", hashtags=()),
                 library_root=library_root,
@@ -1156,7 +1141,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
                     allowed_roots=[root],
                 )
 
-        # The cover comes from the converted pyramid, so no source plane is decoded twice.
         self.assertEqual(mocked_read.call_count, len(arrays))
 
     def test_level0_memmap_path_does_not_decode_source_planes(self) -> None:
@@ -1232,14 +1216,12 @@ class NeuroglancerConversionTests(unittest.TestCase):
                 self.assertTrue(np.array_equal(actual, expected), f"mismatch at level {level}")
 
     def test_pyramid_spanning_many_slabs_matches_reference(self) -> None:
-        # Shard depths 3 (odd: levels carry a plane over to the next slab) and 4, 23 planes, both read paths.
         cases = [
             ("image", np.dtype("uint8"), 3, True),
             ("image", np.dtype("float32"), 4, True),
             ("image", np.dtype("int16"), 3, False),
             ("segmentation", np.dtype("uint32"), 3, True),
             ("segmentation", np.dtype("uint32"), 4, False),
-            # tifffile reads uint64 as numpy's ulonglong variant, which zarr rejects unless normalized.
             ("segmentation", np.dtype("uint64"), 3, True),
         ]
         for kind, dtype, shard_z, mapped in cases:
@@ -1278,7 +1260,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
                         self.assertTrue(np.array_equal(actual, expected, equal_nan=True), f"level {level}")
 
     def test_integer_rounding_matches_float_rint(self) -> None:
-        # Every possible 2x2x2 sum for 8/16-bit types; the extremes and random sums for 32-bit ones.
         rng = np.random.default_rng(5)
         for dtype, acc_dtype in convert_module._INTEGER_ACCUMULATORS.items():
             info = np.iinfo(dtype)
@@ -1301,7 +1282,7 @@ class NeuroglancerConversionTests(unittest.TestCase):
             for shape in [(1, 1, 1), (2, 3, 1), (5, 7, 9), (4, 6, 8), (3, 64, 129)]:
                 with self.subTest(dtype=dtype.name, shape=shape):
                     block = rng.integers(info.min, int(info.max) + 1, shape, dtype=dtype)
-                    block.reshape(-1)[:: max(1, block.size // 5)] = info.max  # extreme sums
+                    block.reshape(-1)[:: max(1, block.size // 5)] = info.max
                     self.assertTrue(
                         np.array_equal(
                             convert_module._downsample_image_block(block, dtype),
@@ -1322,7 +1303,7 @@ class NeuroglancerConversionTests(unittest.TestCase):
                     else:
                         info = np.iinfo(dtype)
                         data = rng.integers(max(info.min, -1000), min(info.max, 1000), shape).astype(dtype)
-                    data[:, :, :20] = 0  # whole chunks and shards equal to the fill value
+                    data[:, :, :20] = 0
                     data[8:16] = 0
                     settings = {
                         "chunk_shape_zyx": [4, 8, 8],
@@ -1413,7 +1394,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
                     {"layer_id": "segmentation", "relative_path": "metadata/cover/segmentation.png"},
                 ],
             )
-            # The export holds only its .zarr folder (no TIFFs asked for); the .zarr is a plain group.
             self.assertEqual(sorted(p.name for p in package.iterdir()), ["converted.zarr"])
             self.assertEqual(
                 json.loads((zarr_root(package) / "zarr.json").read_text()),
@@ -1428,7 +1408,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
             self.assertNotIn("size_bytes", loaded)
             root_group = zarr.open_group(str(zarr_root(package)), mode="r")
             self.assertEqual(sorted(name for name, _ in root_group.groups()), ["raw", "segmentation"])
-            # Layers at the origin keep the scale-only transformations and record a zero offset.
             for group in (raw_group, seg_group):
                 for dataset in group.attrs["ome"]["multiscales"][0]["datasets"]:
                     self.assertEqual([t["type"] for t in dataset["coordinateTransformations"]], ["scale"])
@@ -1463,7 +1442,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
             crop0 = np.asarray(crop_group["0"][:])
             tiffs = sorted(p.name for p in (package / "placed_tiff" / "crop").iterdir())
 
-        # The dataset keeps the first layer's extent; the crop keeps its own shape and data.
         self.assertEqual(manifest["shape_xyz"], {"x": 90, "y": 70, "z": 5})
         self.assertEqual(
             [layer["shape_xyz"] for layer in manifest["layers"]],
@@ -1474,7 +1452,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
             [{"x": 0, "y": 0, "z": 0}, {"x": 60, "y": 40, "z": 2}],
         )
         np.testing.assert_array_equal(crop0, np.stack(crop_arrays))
-        # Every level carries the same translation, the offset in nm (voxel 5 x 5 x 1 nm, ZYX order).
         for level, dataset in enumerate(crop_levels):
             self.assertEqual(
                 dataset["coordinateTransformations"],
@@ -1566,7 +1543,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
                 {"default_visible": True, "volume_render": True, "hide_zero": True, "color": "#00aaff"},
             ],
         )
-        # A box has no data, no cover and no TIFFs.
         self.assertEqual(box_files, [])
         self.assertEqual([cover["layer_id"] for cover in stored["cover_images"]], ["raw", "labels"])
         self.assertNotIn("boxes", plain)
@@ -1622,7 +1598,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as raised, patch("builtins.print"):
                     convert_module.main([*base, "--overwrite", *extra])
                 errors[expected] = str(raised.exception)
-            # A color the validation refuses stops the conversion with its reason.
             with self.assertRaises(ValueError) as refused, patch("builtins.print"):
                 convert_module.main([*base, "--overwrite", "--layer-color", "raw:#ff8800"])
 
@@ -1660,7 +1635,6 @@ class NeuroglancerConversionTests(unittest.TestCase):
             package = root / "ng" / "with_tiffs"
             self.assertEqual(sorted(p.name for p in package.iterdir()), ["with_tiffs.zarr", "with_tiffs_tiff"])
             copies = sorted((package / "with_tiffs_tiff" / "raw").iterdir())
-            # The layer's own TIFFs, by name and byte for byte; real copies, not links; nothing else.
             self.assertEqual([p.name for p in copies], [p.name for p in sources])
             for source, copy in zip(sources, copies, strict=True):
                 self.assertEqual(copy.read_bytes(), source.read_bytes())
@@ -1889,10 +1863,8 @@ class NeuroglancerOpenTests(unittest.TestCase):
         self.assertEqual(list(by_name), ["labels", "labels_3d", "plain", "plain_3d", "crop"])
         self.assertEqual(by_name["labels"]["segmentDefaultColor"], "#ff8000")
         self.assertIn("vec4(1, 0.502, 0, opacity)", by_name["labels_3d"]["shader"])
-        # Without a color, Neuroglancer colors each label itself and the 3D helper stays green.
         self.assertNotIn("segmentDefaultColor", by_name["plain"])
         self.assertIn("vec4(0, 0.85, 0.45, opacity)", by_name["plain_3d"]["shader"])
-        # A box is an annotation layer in voxel coordinates, like the state's dimensions; unselected boxes are left out.
         self.assertEqual(
             by_name["crop"],
             {
@@ -2126,7 +2098,6 @@ class NeuroglancerJobTests(unittest.TestCase):
         self.assertEqual([layer["xyzOffset"] for layer in body["layers"]], [[0, 0, 0], [5, 6, 1]])
         job = launch.call_args.args[0]
         self.assertEqual([layer["offset_xyz"] for layer in job.layers], [[0, 0, 0], [5, 6, 1]])
-        # A request without offsets places every layer at the origin; negative offsets are refused.
         self.assertEqual(
             api_module._conversion_input(payload.model_copy(update={"layers": payload.layers[:1]}))
             .layers[0]
@@ -2174,7 +2145,6 @@ class NeuroglancerJobTests(unittest.TestCase):
         self.assertEqual(job.boxes, [{"name": "crop", "offset_xyz": [1, 2, 0], "size_xyz": [3, 4, 2]}])
         self.assertEqual([layer["color"] for layer in job.layers], [None, "#12ab34"])
         self.assertEqual(job.details()["boxes"], job.boxes)
-        # A request without boxes has none; a box needs a size of at least one voxel.
         self.assertEqual(api_module._conversion_input(payload.model_copy(update={"boxes": []})).boxes, ())
         with self.assertRaises(ValueError):
             ConversionRequestModel(

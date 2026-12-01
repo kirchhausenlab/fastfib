@@ -99,7 +99,7 @@ class ServerAuditRegressionsTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.pool = SlowPool()
 
-            def Pool(self, **_kwargs):  # noqa: N802
+            def Pool(self, **_kwargs):
                 return self.pool
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -203,7 +203,6 @@ class ServerAuditRegressionsTests(unittest.TestCase):
             with tifffile.TiffFile(root / "save" / "out" / "000.tif") as tif:
                 self.assertEqual(len(tif.pages), 1)
 
-            # Single-page TIFF with extra risky tag must not copy verbatim when copy_metadata_risky=False.
             src2 = root / "src2"
             src2.mkdir()
             tifffile.imwrite(
@@ -375,7 +374,6 @@ class ServerAuditRegressionsTests(unittest.TestCase):
             def _serve(path: str, request):
                 return serve.serve_dataset_file(lib, "ds1", path, request)
 
-            # Normalized cover path with ./ prefix still gets Cache-Control: no-cache.
             from starlette.requests import Request
 
             req = Request({"type": "http", "method": "GET", "headers": [], "path": "/"})
@@ -406,7 +404,6 @@ class ServerAuditRegressionsTests(unittest.TestCase):
             tifffile.imwrite(src / "000.tif", np.zeros((4, 4), dtype=np.uint8))
             lib = root / "lib"
             lib.mkdir()
-            # Simulate a leftover .replaced backup from a crashed overwrite.
             replaced = lib / ".ds1.replaced.123.456"
             replaced.mkdir()
             m = manifest.make_base_manifest(
@@ -450,7 +447,6 @@ class ServerAuditRegressionsTests(unittest.TestCase):
         self.assertEqual(out.dtype, np.dtype("uint64"))
         self.assertEqual(int(out[0, 0, 0]), int(max_u64))
 
-        # Round-half-to-even near uint64 max: 4 values of (max_u64 - 1) and 4 values of max_u64 -> avg = max_u64 - 0.5 -> even = max_u64 - 1.
         mixed = np.array(
             [[[max_u64, max_u64 - 1], [max_u64, max_u64 - 1]], [[max_u64, max_u64 - 1], [max_u64, max_u64 - 1]]],
             dtype=np.uint64,
@@ -510,7 +506,6 @@ class ServerAuditRegressionsTests(unittest.TestCase):
             p = root / "000.tif"
             tifffile.imwrite(p, np.zeros((4, 4), dtype=np.uint8))
             key1 = tiff_inspection._stack_cache_key([p])
-            # Rewrite in place with different shape/size without changing directory entries.
             tifffile.imwrite(p, np.zeros((8, 8), dtype=np.uint8))
             key2 = tiff_inspection._stack_cache_key([p])
             self.assertNotEqual(key1, key2)
@@ -549,7 +544,6 @@ class ServerAuditRegressionsTests(unittest.TestCase):
             r = client.options("/api/neuroglancer/serve/ds1/zarr.json")
             self.assertEqual(r.status_code, 204)
             self.assertEqual(r.headers.get("access-control-allow-origin"), "https://example.org")
-            # Non-OPTIONS still requires token.
             r_get = client.get("/api/neuroglancer/serve/ds1/zarr.json")
             self.assertEqual(r_get.status_code, 403)
 
@@ -561,7 +555,6 @@ class ServerAuditRegressionsTests(unittest.TestCase):
             shared.mkdir()
             (shared / "file.txt").write_text("hi")
             records.share(dirs[0], "shared", dirs)
-            # Leave a stale .part symlink in record c (pointing outside record a) before handing over.
             stale = dirs[2] / "shared.part"
             stale.symlink_to(save / "nonexistent_target")
             records._hand_over(dirs[0], records.records_root(save), {"a"})

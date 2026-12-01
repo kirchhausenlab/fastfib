@@ -85,7 +85,7 @@ class _RecordingScaler:
     def state_dict(self):
         return {}
 
-    def load_state_dict(self, state_dict):  # pragma: no cover - unused
+    def load_state_dict(self, state_dict):
         _ = state_dict
 
 
@@ -240,13 +240,11 @@ class TrainDeblurLoopControlTests(unittest.TestCase):
             checkpoint = torch.load(train_dir / "last.pt", weights_only=True)
             self.assertEqual(checkpoint["checkpoint_type"], DEBLUR_CHECKPOINT_TYPE)
             self.assertEqual(checkpoint["step"], 0)
-            # The checkpoint is self-contained: it does not record where its base model came from.
             self.assertNotIn("base_ckpt", checkpoint)
             self.assertFalse(list(train_dir.glob("*.part")))
             self.assertIn("base_model", checkpoint)
             self.assertIn("deblur_model", checkpoint)
             self.assertNotIn("model", checkpoint)
-            # The new deblur model records its network (the base's) and its sigma_max.
             self.assertEqual(read_record(train_dir / "last.pt"), make_record("deblur", 2, _NETWORK, [2.0, 2.0]))
 
     def test_zero_consistency_runs_from_first_deblur_step(self) -> None:
@@ -318,7 +316,7 @@ class TrainDeblurLoopControlTests(unittest.TestCase):
             task.lambda_anchor = 0.5
             task.world_size = 2
             task.rank = 0
-            task.val_loader = []  # Rank 0 received 0 batches; another rank supplied samples.
+            task.val_loader = []
 
             reduce_calls = []
 
@@ -326,19 +324,18 @@ class TrainDeblurLoopControlTests(unittest.TestCase):
                 _ = op
                 reduce_calls.append(tensor)
                 if len(reduce_calls) == 1:
-                    tensor.fill_(2.0)  # global sample_count from other rank
+                    tensor.fill_(2.0)
                 else:
                     tensor.fill_(4.0)
 
             with (
-                patch("fastfib.commands.train_deblur.dist.is_available", return_value=True),
-                patch("fastfib.commands.train_deblur.dist.is_initialized", return_value=True),
-                patch("fastfib.commands.train_deblur.dist.all_reduce", side_effect=fake_all_reduce),
-                patch("fastfib.commands.train_deblur.sync_nodes"),
+                patch("fastfib.commands.training_loop.dist.is_available", return_value=True),
+                patch("fastfib.commands.training_loop.dist.is_initialized", return_value=True),
+                patch("fastfib.commands.training_loop.dist.all_reduce", side_effect=fake_all_reduce),
+                patch("fastfib.commands.training_loop.sync_nodes"),
             ):
                 val_loss = task.run_validation_step(5)
 
-            # 1 for sample_count + 4 pre-initialized keys (n2n, anchor, zero, total).
             self.assertEqual(len(reduce_calls), 5)
             self.assertEqual(set(val_loss.keys()), {"n2n", "anchor", "zero", "total"})
             self.assertEqual(val_loss["total"], 2.0)

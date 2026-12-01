@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from typing import Dict, Set, Tuple
-
 import torch
 import torch.distributed as dist
 import torch.nn as nn
+
+from fastfib.models.utils import unwrap_model
 
 from ._muon_impl import MuonWithAuxAdam, SingleDeviceMuonWithAuxAdam
 
@@ -22,30 +22,14 @@ ConvTypes = (nn.Conv1d, nn.Conv2d, nn.Conv3d)
 EmbedTypes = (nn.Embedding,)
 
 
-def _unwrap(model: nn.Module) -> Tuple[nn.Module, nn.Module]:
-    """Return the parameter-owning module and a module safe to introspect."""
-
-    base = model
-    if hasattr(base, "module") and isinstance(getattr(base, "module"), nn.Module):
-        base = base.module
-
-    model_for_params = base
-    model_for_introspection = getattr(base, "_orig_mod", base)
-    return model_for_params, model_for_introspection
-
-
-def _named_module_map(mod: nn.Module) -> Dict[str, nn.Module]:
-    return dict(mod.named_modules())
-
-
-def _first_conv_name(mod_map: Dict[str, nn.Module]) -> str:
+def _first_conv_name(mod_map: dict[str, nn.Module]) -> str:
     for name, module in mod_map.items():
         if isinstance(module, ConvTypes):
             return name
     return ""
 
 
-def _out_conv_names(mod_map: Dict[str, nn.Module]) -> Set[str]:
+def _out_conv_names(mod_map: dict[str, nn.Module]) -> set[str]:
     candidates = {
         name for name, module in mod_map.items() if name.endswith("out_conv") and isinstance(module, ConvTypes)
     }
@@ -59,9 +43,9 @@ def _out_conv_names(mod_map: Dict[str, nn.Module]) -> Set[str]:
     return {last} if last else set()
 
 
-def _collect_special_param_names(mod_map: Dict[str, nn.Module]) -> Dict[str, Set[str]]:
-    norm_param_names: Set[str] = set()
-    embed_param_names: Set[str] = set()
+def _collect_special_param_names(mod_map: dict[str, nn.Module]) -> dict[str, set[str]]:
+    norm_param_names: set[str] = set()
+    embed_param_names: set[str] = set()
 
     for module_name, module in mod_map.items():
         if isinstance(module, NormTypes):
@@ -113,17 +97,9 @@ def Muon(
     muon_momentum: float = 0.95,
     scheduler_base_lr: float | None = None,
 ) -> torch.optim.Optimizer:
-    """
-    Construct Muon plus auxiliary AdamW groups for plain, compiled, and DDP models.
-
-    Muon is assigned hidden weights with rank >= 2. Convolution kernels, including
-    Conv3d kernels, are flattened to [out_channels, -1] only inside the Muon update.
-    Norms and biases use AdamW without decay; input/output convs and remaining
-    parameters use AdamW with decay.
-    """
-
-    model_for_params, model_for_introspect = _unwrap(maybe_wrapped_model)
-    mod_map = _named_module_map(model_for_introspect)
+    maybe_ddp = getattr(maybe_wrapped_model, "module", None)
+    model_for_params = maybe_ddp if isinstance(maybe_ddp, nn.Module) else maybe_wrapped_model
+    mod_map = dict(unwrap_model(model_for_params).named_modules())
     special = _collect_special_param_names(mod_map)
     norm_names = special["norms"]
     embed_names = special["embeds"]
@@ -138,16 +114,11 @@ def Muon(
         if not param.requires_grad:
             continue
 
-        is_bias = short.endswith(".bias")
-        if is_bias or short in norm_names:
+        if short.endswith(".bias") or short in norm_names:
             adamw_no_decay.append(param)
-            continue
-
-        if short in embed_names:
+        elif short in embed_names:
             adamw_decay.append(param)
-            continue
-
-        if param.ndim >= 2 and short not in io_exclusions:
+        elif param.ndim >= 2 and short not in io_exclusions:
             muon_params.append(param)
         else:
             adamw_decay.append(param)

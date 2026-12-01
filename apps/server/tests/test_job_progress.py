@@ -17,7 +17,6 @@ class ParseProgressLineTests(unittest.TestCase):
             parse_progress_line('FASTFIB_PROGRESS {"stage": "fit", "done": 3, "total": 10, "fraction": 0.4}'),
             {"stage": "fit", "done": 3, "total": 10, "fraction": 0.4},
         )
-        # What a FastFIB process writes is what the server reads.
         from fastfib.progress import progress_line
 
         self.assertEqual(
@@ -40,7 +39,6 @@ class StageProgressTests(unittest.TestCase):
         self.assertAlmostEqual(progress.fraction(), 0.5 / 4)
         self.assertEqual(progress.step, "preprocess 5/10")
         self.assertAlmostEqual(progress.stage_eta_seconds(now=20.0), 20.0)
-        # The inference has not run yet, so the whole job has no estimate.
         self.assertIsNone(progress.eta_seconds(now=20.0))
         progress.finish(now=40.0)
         progress.start(1, now=40.0)
@@ -53,7 +51,6 @@ class StageProgressTests(unittest.TestCase):
         progress = StageProgress(stages)
         progress.start(0, now=0.0)
         progress.update({"stage": "infer", "done": 1, "total": 2, "fraction": None})
-        # Same kind as the running stage: its projected duration stands in.
         self.assertAlmostEqual(progress.eta_seconds(now=10.0), 10.0 + 20.0 + 20.0)
         progress.finish(now=30.0)
         progress.start(1, now=30.0)
@@ -67,7 +64,6 @@ class StageProgressTests(unittest.TestCase):
         self.assertAlmostEqual(progress.fraction(), 50 / 400)
         progress.update({"stage": "finetune.deblur step", "done": 150, "total": 300, "fraction": None})
         self.assertAlmostEqual(progress.fraction(), 250 / 400)
-        # A restarted count never moves the fraction back.
         progress.update({"stage": "finetune.base step", "done": 1, "total": 100, "fraction": None})
         self.assertAlmostEqual(progress.fraction(), 250 / 400)
 

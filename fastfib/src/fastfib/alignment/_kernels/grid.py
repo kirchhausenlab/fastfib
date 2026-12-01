@@ -1,10 +1,7 @@
-"""Exact dynamic programs for the starting row path through per-strip score surfaces."""
-
 import numpy as np
 
 
 def optimize(scores, centers, strength, min_scale=0.05):
-    """Exact grid dynamic program, separable absolute XY penalties, monotone vertical map."""
     bands, ny, nx = scores.shape
     previous = scores[0].astype(float)
     back = np.empty((bands, ny, nx), np.int32)
@@ -43,11 +40,6 @@ def optimize(scores, centers, strength, min_scale=0.05):
 
 
 def optimize_fast(scores, centers, strength, min_scale=0.05):
-    """The program of ``optimize`` with running maxima instead of sweeps, pixel by pixel.
-
-    The same maximisation; sums are formed in another order, so equal-valued paths may be told apart
-    differently. Used only where the result is screened, never for a field that is applied.
-    """
     bands, ny, nx = scores.shape
     previous = scores[0].astype(float)
     back = np.empty((bands, ny, nx), np.int32)

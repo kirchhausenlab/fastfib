@@ -118,8 +118,6 @@ describe("staged job progress", () => {
   });
 
   it("measures the running time against the server's clock, not the browser's", () => {
-    // The server started the job at its 12:00:00 and listed it at 12:01:05; this browser's clock
-    // is hours away from the server's.
     const serverStart = 1_800_000_000_000;
     render(
       <JobActivityItem
@@ -157,7 +155,6 @@ describe("staged job progress", () => {
     expect(screen.getByText(/Finished with warnings/)).toBeInTheDocument();
     expect(screen.getByText("Slice pairs not matched (left unshifted): 2")).toBeInTheDocument();
     expect(screen.getByText("Fine fits failed: 1")).toBeInTheDocument();
-    // Every warning the alignment can report has its own wording; none shows as a raw name.
     expect(screen.getByText(/^Error measurements redone on the CPU .*: 4$/)).toBeInTheDocument();
     expect(screen.getByText(/^Matches left at their first estimate .*: 5$/)).toBeInTheDocument();
     expect(screen.getByText("Corrected slices not checked against the slices two away: 6")).toBeInTheDocument();

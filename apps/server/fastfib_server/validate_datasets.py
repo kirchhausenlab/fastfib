@@ -20,7 +20,6 @@ from fastfib_server.tiff_inspection import (
 )
 
 
-# Types Preprocess reads; Align and Denoise read a subset of them (see CONSUMER_DTYPES).
 SUPPORTED_DTYPES = ("uint8", "int8", "uint16", "int16", "float32")
 Consumer = Literal["preprocess", "align", "denoise"]
 CONSUMER_DTYPES: dict[str, tuple[str, ...]] = {
@@ -29,7 +28,6 @@ CONSUMER_DTYPES: dict[str, tuple[str, ...]] = {
     "denoise": ("uint8",),
 }
 _CONSUMER_NAMES = {"preprocess": "Preprocess", "align": "Align", "denoise": "Denoise"}
-# What Preprocess turns each type into for the step that cannot read it.
 _PREPROCESS_TARGET = {
     ("align", "int8"): "to uint8",
     ("align", "int16"): "to uint16",
@@ -38,7 +36,6 @@ _PREPROCESS_TARGET = {
 
 
 def dtype_reason(name: str, dtype: str | None, consumer: Consumer) -> str | None:
-    """Why ``consumer`` cannot read a folder of ``dtype``, or None when it can."""
     if dtype is None or dtype in CONSUMER_DTYPES[consumer]:
         return None
     if dtype not in SUPPORTED_DTYPES:
@@ -49,11 +46,9 @@ def dtype_reason(name: str, dtype: str | None, consumer: Consumer) -> str | None
 
 
 def layout_reason(name: str, info: TiffPreprocessInfo, consumer: Consumer) -> str | None:
-    """Why a TIFF's layout (pages, samples per pixel) does not suit ``consumer``, or None."""
     if info.samples_per_pixel != 1:
         return f"{name} is a colour image ({info.samples_per_pixel} values per pixel); FastFIB needs grayscale."
     if consumer == "preprocess":
-        # Reduced-resolution previews (Fibics) are read for the bounding box and otherwise ignored.
         if info.full_page_count != 1:
             return f"{name} has {info.full_page_count} full-resolution planes; FastFIB needs one plane per TIFF."
         return None
@@ -66,12 +61,10 @@ def layout_reason(name: str, info: TiffPreprocessInfo, consumer: Consumer) -> st
 
 
 def list_top_level_tiffs(dir_path: Path, allowed_roots: Sequence[Path] | None = None) -> list[Path]:
-    """The slices of a dataset folder, in FastFIB's slice order (see ``fastfib.slices``)."""
     return filter_paths_within_roots(list_slice_files(dir_path), allowed_roots)
 
 
 def _read_first_pixel_value(path: Path) -> int | float | None:
-    """Read the raw top-left sample from the first full-resolution TIFF page."""
     data = tifffile.imread(
         path,
         key=0,
@@ -101,13 +94,6 @@ def validate_datasets(
     round_down_shapes: bool = False,
     consumer: Consumer = "preprocess",
 ) -> dict:
-    """
-    Validate dataset directories containing TIFF stacks.
-
-    Returns a JSON-serializable dict suitable for both CLI and FastAPI responses.
-    ``consumer`` is the step that will read the data: it sets the accepted types and
-    whether reduced-resolution preview pages are allowed.
-    """
     if not paths:
         return {
             "valid": False,
@@ -209,8 +195,6 @@ def validate_datasets(
             try:
                 dataset["firstPixelValue"] = _read_first_pixel_value(tiff_files[0])
             except Exception:
-                # This is only a convenience hint for preprocessing defaults. A
-                # failed sample read must not invalidate otherwise readable data.
                 dataset["firstPixelValue"] = None
             results.append(dataset)
             append_tracking(tiff_files, expected_shape, infos)
@@ -315,8 +299,8 @@ def validate_datasets(
                 "Cannot compare XYZ shapes because one or more datasets could not be counted or had unknown 2D shape."
             )
         else:
-            expected_x, expected_y, expected_z = expected_xyz  # type: ignore[misc]
-            for current in dataset_xyz:  # type: ignore[assignment]
+            expected_x, expected_y, expected_z = expected_xyz
+            for current in dataset_xyz:
                 x, y, z = current
                 if z != expected_z:
                     xyz_match = False

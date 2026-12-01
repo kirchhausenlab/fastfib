@@ -6,7 +6,6 @@ export type VoxelSizeNm = { x: number; y: number; z: number };
 
 export type NeuroglancerConfig = {
   libraryRoot: string;
-  /** The conversion settings the form starts from. */
   defaults: {
     chunk_shape_zyx: [number, number, number];
     shard_shape_zyx: [number, number, number];
@@ -16,20 +15,16 @@ export type NeuroglancerConfig = {
   };
 };
 
-/** Voxels from the dataset's origin to a layer's first voxel. */
 export type VoxelOffset = { x: number; y: number; z: number };
 
 export type NeuroglancerLayerInput = {
   name: string;
   kind: NeuroglancerLayerKind;
   sourceDir: string;
-  /** The first layer sits at 0 and sets the dataset's extent; every other layer must fit inside it. */
   offsetXyz: VoxelOffset;
-  /** Segmentation layers only: the color of every label in the viewer, "#RRGGBB"; empty for none. */
   color?: string;
 };
 
-/** A labelled box with no data, such as where a crop was cut; offset and size in voxels. */
 export type NeuroglancerBoxInput = {
   name: string;
   offsetXyz: VoxelOffset;
@@ -50,10 +45,8 @@ export type NeuroglancerConversionPayload = {
   compressorLevel?: number;
   verifySamples?: number;
   validationId?: string;
-  /** Library metadata; on overwrite, an empty value keeps the dataset's existing one. */
   description?: string;
   hashtags?: string[];
-  /** Also copy each layer's source TIFFs into <save name>_tiff/<layer>/; off: no TIFF folder. */
   includeTiffs?: boolean;
 };
 
@@ -65,7 +58,6 @@ type NeuroglancerValidationLayer = {
   dtype: string;
   xyzShape: [number, number, number];
   xyzOffset: [number, number, number];
-  /** Lowercase "#rrggbb", or null when the layer has none. */
   color: string | null;
 };
 
@@ -97,14 +89,11 @@ type NeuroglancerManifestLayer = {
   relative_path: string;
   dtype: string;
   shape_xyz: { x: number; y: number; z: number };
-  /** Absent in datasets converted before layers could be placed; read it as 0, 0, 0. */
   offset_xyz?: VoxelOffset;
   multiscale_levels: number;
-  /** Segmentation layers may have `color`, "#rrggbb", the color of every label in the viewer. */
   rendering?: { color?: string } & Record<string, unknown>;
 };
 
-/** A labelled box with no data, in voxels of the dataset grid. */
 type NeuroglancerManifestBox = {
   id: string;
   name: string;
@@ -120,25 +109,20 @@ export type NeuroglancerManifest = {
   created_at: string;
   updated_at: string;
   status: "converting" | "ready" | "failed" | string;
-  /** Why the conversion failed; only on failed datasets, which the library does not list. */
   error?: string;
   voxel_size_nm_xyz: VoxelSizeNm;
   shape_xyz: { x: number; y: number; z: number };
   layers: NeuroglancerManifestLayer[];
-  /** Absent when the dataset has no boxes. */
   boxes?: NeuroglancerManifestBox[];
   conversion: Record<string, unknown>;
   cover_images: Array<{ layer_id: string; relative_path: string }>;
   hashtags: string[];
-  /** Read-only hashtag of the voxel size, such as "#1x1x1nm" or "#5x5x10nm"; derived by the server. */
   voxel_hashtag: string | null;
   description: string;
 };
 
-/** A hashtag in use in the library, with the number of datasets carrying it. */
 export type NeuroglancerLibraryHashtag = { tag: string; count: number; voxel: boolean };
 
-/** A library folder whose manifest cannot be read or has another schema version. */
 export type NeuroglancerUnreadableDataset = {
   datasetId: string;
   path: string;
@@ -148,7 +132,6 @@ export type NeuroglancerUnreadableDataset = {
 type NeuroglancerDatasetsResponse = {
   libraryRoot: string;
   datasets: NeuroglancerManifest[];
-  /** Every hashtag of the library, whatever the filter. */
   hashtags: NeuroglancerLibraryHashtag[];
   unreadable: NeuroglancerUnreadableDataset[];
 };
@@ -212,7 +195,6 @@ export async function validateNeuroglancerConversion(
   });
 }
 
-/** Queue a conversion; a ConflictsError<NeuroglancerConflict> asks to confirm replacing the dataset. */
 export async function startNeuroglancerConversion(payload: NeuroglancerConversionPayload): Promise<void> {
   await request("/api/neuroglancer/convert/start?queue=true", "Start Neuroglancer conversion failed", {
     conflicts: true,
@@ -223,7 +205,6 @@ export async function startNeuroglancerConversion(payload: NeuroglancerConversio
 export async function fetchNeuroglancerDatasets(options?: {
   signal?: AbortSignal;
   filter?: string;
-  /** Only datasets carrying all of these hashtags (case-insensitive). */
   hashtags?: string[];
   sort?: "created" | "updated" | "name" | "status";
   order?: "asc" | "desc";

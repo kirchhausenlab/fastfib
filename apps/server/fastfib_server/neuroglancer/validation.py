@@ -26,18 +26,12 @@ class LayerInput:
     name: str
     kind: str
     source_dir: str
-    # Position of the layer's first voxel in the dataset, in voxels. The first layer sits at 0 and sets the
-    # dataset's extent; every other layer must fit inside it at its offset.
     offset_xyz: tuple[int, int, int] = (0, 0, 0)
-    # Segmentation layers only: the color Neuroglancer gives every label, "#rrggbb". None: the viewer's own.
     color: str | None = None
 
 
 @dataclass(frozen=True)
 class BoxInput:
-    """A labelled box marking a region of the dataset, such as where a crop was cut; it holds no data.
-    Offset and size are in voxels, XYZ, and the box must fit inside the first layer's extent."""
-
     name: str
     offset_xyz: tuple[int, int, int]
     size_xyz: tuple[int, int, int]
@@ -62,10 +56,8 @@ class ConversionInput:
     compressor: str | None = None
     compressor_level: int | None = None
     verify_samples: int | None = None
-    # Library metadata written to the manifest; on overwrite, an empty value keeps the existing one.
     description: str = ""
     hashtags: tuple[str, ...] = ()
-    # Also copy each layer's source TIFFs into ``<name>_tiff/<layer id>/``.
     include_tiffs: bool = False
     boxes: tuple[BoxInput, ...] = ()
 
@@ -102,7 +94,6 @@ class ValidationResult:
 
 
 COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
-# A layer as the request checks resolve it: name, kind, source folder, offset ZYX, color.
 ResolvedLayer = tuple[str, str, Path, tuple[int, int, int], str | None]
 
 
@@ -111,8 +102,6 @@ def _output_dir(library_root: Path, slug: str) -> Path:
 
 
 def replace_dataset_problem(output_dir: Path) -> str | None:
-    """Why a conversion cannot take the place of what is at ``output_dir``; None when it can: nothing
-    is there, the folder is empty, or it is a dataset an earlier conversion wrote, known by its manifest."""
     if output_dir.is_symlink():
         return f"{output_dir} is a symbolic link; a conversion does not replace it."
     if not output_dir.exists():
@@ -162,8 +151,6 @@ def _offset_problem(name: str, index: int, offset_xyz: Sequence[int]) -> str | N
 
 
 def _extent_problem(layers: Sequence[tuple[str, tuple[int, int, int], tuple[int, int, int]]]) -> str | None:
-    """Why a layer does not fit inside the first layer's extent at its offset; None when every layer fits.
-    ``layers`` holds (name, shape ZYX, offset ZYX) in request order."""
     extent = layers[0][1]
     for name, shape, offset in layers[1:]:
         end = tuple(o + s for o, s in zip(offset, shape))
@@ -177,7 +164,6 @@ def _extent_problem(layers: Sequence[tuple[str, tuple[int, int, int], tuple[int,
 
 
 def _color_problem(name: str, kind: str, color: str | None) -> tuple[str | None, str | None]:
-    """The layer's color normalized to lowercase "#rrggbb" (None when not given), or why it is refused."""
     text = (color or "").strip()
     if not text:
         return None, None
@@ -206,7 +192,6 @@ def _box_problem(box: BoxInput, index: int, taken: set[str]) -> str | None:
 
 
 def _boxes_extent_problem(extent: tuple[int, int, int], boxes: Sequence[BoxValidation]) -> str | None:
-    """Why a box does not fit inside the first layer's extent (ZYX); None when every box fits."""
     for box in boxes:
         end = tuple(o + s for o, s in zip(box.offset_zyx, box.shape_zyx))
         if any(e > limit for e, limit in zip(end, extent)):
@@ -225,7 +210,6 @@ def _validate_cheap_fields(
     library_root: Path,
     allowed_roots: Sequence[Path],
 ) -> tuple[list[ResolvedLayer], list[BoxValidation], ValidationResult | None]:
-    """Validate fields that do not require opening source TIFFs, returning the first error."""
     slug = request.output_slug.strip()
 
     def fail(reason: str) -> tuple[list[ResolvedLayer], list[BoxValidation], ValidationResult]:
@@ -298,8 +282,6 @@ def _validate_cheap_fields(
         seen_names.add(box.name.strip())
         boxes.append(BoxValidation(box.name.strip(), _offset_zyx(box.offset_xyz), _offset_zyx(box.size_xyz)))
 
-    # Overwriting deletes the dataset folder: it must not be, hold or lie inside a source folder, and
-    # what is already there must be a dataset of an earlier conversion.
     sources = [source_dir for _name, _kind, source_dir, _offset, _color in resolved_layers]
     problem = outputs_overlap_problem([output_dir], sources) or replace_dataset_problem(output_dir)
     if problem:
@@ -423,7 +405,6 @@ def validate_conversion_input(
 
     executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="neuroglancer-validate")
     futures: set[Future[str | None]] = set()
-    # Interleaved across layers, slice by slice; each layer has its own slice count.
     metadata_tasks = (
         (name, paths[path_index], shape2d, dtype)
         for path_index in range(1, max(len(item[3]) for item in first_metadata))
@@ -486,7 +467,6 @@ def rebind_cached_validation(
     library_root: Path,
     allowed_roots: Sequence[Path],
 ) -> ValidationResult | None:
-    """Reuse TIFF inspection only when every selected source file is demonstrably unchanged."""
     resolved_layers, boxes, invalid = _validate_cheap_fields(
         request,
         library_root=library_root,

@@ -63,12 +63,11 @@ class TokenStaysOutOfLogsTests(unittest.TestCase):
         import logging
 
         access.keep_token_out_of_logs()
-        access.keep_token_out_of_logs()  # installing twice adds one filter
+        access.keep_token_out_of_logs()
         logger = logging.getLogger("uvicorn.access")
         self.assertEqual(sum(isinstance(f, access._RedactTokenFilter) for f in logger.filters), 1)
 
         with self.assertLogs("uvicorn.access", level="INFO") as captured:
-            # The call uvicorn makes for each request.
             logger.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5000", "GET", f"/?token={TOKEN}&page=align", "1.1", 303)
             logger.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5000", "GET", "/api/jobs/list?x=1", "1.1", 200)
         first, second = (record.getMessage() for record in captured.records)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from omegaconf import OmegaConf, SCMode
+from omegaconf import OmegaConf
 
 from fastfib.commands.train import Train
 from fastfib.commands.train_deblur import TrainDeblur
@@ -12,9 +12,9 @@ from fastfib.models.record import read_record, require_ndim, same_model
 from fastfib.models.utils import (
     load_base_weights_only_ckpt,
     load_deblur_weights_only_ckpt,
-    load_deblur_ckpt,
     map_location_for_device,
 )
+from fastfib.utils.config import to_plain_dict
 from fastfib.utils.utils import get_args, parse_config
 
 
@@ -26,19 +26,16 @@ class FinetuneBase(Train):
     persistent_workers = False
 
     def model_network(self) -> dict:
-        """Fine-tuning creates nothing: the network is the one recorded in the model it starts from (a
-        base or a self-contained deblur checkpoint), or in its own checkpoint when resumed."""
         start = self.resolve_load_ckpt_path() or self.train_cfg.init_ckpt
         record = read_record(start)
         require_ndim(record, self.model_ndim, start)
         return record["network"]
 
     def load_or_initialize_training_state(self) -> int:
-        load_ckpt_path = self.resolve_load_ckpt_path()
-        if load_ckpt_path:
+        if self.resolve_load_ckpt_path():
             return super().load_or_initialize_training_state()
 
-        _ = load_base_weights_only_ckpt(
+        load_base_weights_only_ckpt(
             self.train_cfg.init_ckpt,
             self.model,
             map_location=map_location_for_device(self.device),
@@ -54,8 +51,6 @@ class FinetuneDeblur(TrainDeblur):
     persistent_workers = False
 
     def model_spec(self) -> tuple[dict, list[float]]:
-        """Fine-tuning creates nothing: network and sigma_max are those recorded in the deblur model it
-        starts from (or in its own checkpoint when resumed); the base it builds on must be that network."""
         start = self.resolve_load_ckpt_path() or self.train_cfg.init_deblur_ckpt
         record = read_record(start)
         if record["kind"] != "deblur":
@@ -67,36 +62,13 @@ class FinetuneDeblur(TrainDeblur):
         return record["network"], record["sigma_max"]
 
     def load_or_initialize_training_state(self) -> int:
-        load_ckpt_path = self.resolve_load_ckpt_path()
-        if load_ckpt_path:
-            return load_deblur_ckpt(
-                load_ckpt_path,
-                base_model=self.base_model,
-                deblur_model=self.deblur_model,
-                optimizer=self.optimizer,
-                scaler=self.scaler,
-                map_location=map_location_for_device(self.device),
-            )
+        if self.resolve_load_ckpt_path():
+            return super().load_or_initialize_training_state()
 
-        _ = load_base_weights_only_ckpt(
-            self.train_cfg.base_ckpt,
-            self.base_model,
-            map_location=map_location_for_device(self.device),
-        )
-        _ = load_deblur_weights_only_ckpt(
-            self.train_cfg.init_deblur_ckpt,
-            self.deblur_model,
-            map_location=map_location_for_device(self.device),
-        )
+        map_location = map_location_for_device(self.device)
+        load_base_weights_only_ckpt(self.train_cfg.base_ckpt, self.base_model, map_location=map_location)
+        load_deblur_weights_only_ckpt(self.train_cfg.init_deblur_ckpt, self.deblur_model, map_location=map_location)
         return 0
-
-
-def _resolved_config_dict(cfg) -> dict:
-    return OmegaConf.to_container(
-        cfg,
-        resolve=True,
-        structured_config_mode=SCMode.DICT,
-    )
 
 
 def _write_provenance(cfg, *, base_ran: bool, deblur_ran: bool) -> None:
@@ -115,7 +87,7 @@ def _write_provenance(cfg, *, base_ran: bool, deblur_ran: bool) -> None:
         "selected_deblur_base_ckpt": str(cfg.finetune.deblur.base_ckpt),
         "final_base_ckpt": str(Path(str(cfg.finetune.base.train_dir)) / "last.pt"),
         "final_deblur_ckpt": str(Path(str(cfg.finetune.deblur.train_dir)) / "last.pt"),
-        "config": _resolved_config_dict(cfg),
+        "config": to_plain_dict(cfg),
     }
     OmegaConf.save(config=OmegaConf.create(payload), f=root / "finetune_provenance.yaml")
 

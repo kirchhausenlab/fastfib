@@ -48,10 +48,10 @@ class ProgressReporterTests(unittest.TestCase):
         with patch.dict(os.environ, {"FASTFIB_PROGRESS_LINES": "1"}), redirect_stdout(out):
             report = ProgressReporter(interval=3600, weights={"fit": 3, "proposals": 1, "proposals2": 1})
             report("fit", 0, 10)
-            report("fit", 5, 10)  # throttled: same step, not finished
+            report("fit", 5, 10)
             report("fit", 10, 10)
             report("proposals2", 1, 2)
-            report("proposals", 0, 4)  # an earlier step again never moves the fraction back
+            report("proposals", 0, 4)
         records = _records(out.getvalue())
         self.assertEqual(
             [(r["stage"], r["done"]) for r in records],

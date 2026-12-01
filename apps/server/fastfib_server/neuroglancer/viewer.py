@@ -44,7 +44,6 @@ def image_shader() -> str:
 
 
 def segmentation_volume_shader(color: str | None = None) -> str:
-    """Labels above 0 in one color: the layer's "#rrggbb" when it has one, otherwise green."""
     red, green, blue = (int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)) if color else (0.0, 0.85, 0.45)
     return (
         "#uicontrol float opacity slider(min=0, max=1, default=0.35)\n"
@@ -57,10 +56,9 @@ def segmentation_volume_shader(color: str | None = None) -> str:
 
 
 def _xyz(manifest: dict[str, Any], key: str, *, positive: bool) -> dict[str, float]:
-    """The manifest's ``key`` as finite x, y, z numbers (above 0 when ``positive``), or ValueError."""
     value = manifest.get(key)
     try:
-        result = {axis: float(value[axis]) for axis in ("x", "y", "z")}  # type: ignore[index]
+        result = {axis: float(value[axis]) for axis in ("x", "y", "z")}
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"Manifest {key} must hold numbers x, y and z, not {value!r}.") from exc
     if not all(math.isfinite(v) and (v > 0 if positive else v >= 0) for v in result.values()):
@@ -75,7 +73,6 @@ def _center_position_xyz(shape_xyz: dict[str, float]) -> list[float]:
 
 
 def box_annotation_layer(box: dict[str, Any], dimensions: dict[str, Any]) -> dict[str, Any]:
-    """A manifest box as a Neuroglancer annotation layer holding one axis-aligned box, in voxels."""
     box_id = str(box.get("id") or box.get("name"))
     offset = _xyz(box, "offset_xyz", positive=False)
     size = _xyz(box, "shape_xyz", positive=True)
@@ -121,7 +118,6 @@ def build_viewer_state(
                     "source": source,
                     "visible": bool(rendering.get("default_visible", True)),
                     "hideSegmentZero": bool(rendering.get("hide_zero", True)),
-                    # Every label in the layer's color; without one, Neuroglancer colors each label itself.
                     **({"segmentDefaultColor": color} if color else {}),
                 }
             )

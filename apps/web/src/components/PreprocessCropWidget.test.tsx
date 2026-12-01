@@ -11,7 +11,6 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  // jsdom does not implement canvas 2D context cleanly without stubbing.
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 });
 

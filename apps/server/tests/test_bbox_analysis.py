@@ -109,7 +109,7 @@ class AnalyzeStackTests(unittest.TestCase):
                 return [fn(value) for value in iterable]
 
         class FakeContext:
-            def Pool(self, **kwargs):  # noqa: N802
+            def Pool(self, **kwargs):
                 return FakePool(**kwargs)
 
         with tempfile.TemporaryDirectory() as tmp:

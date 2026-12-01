@@ -1,5 +1,3 @@
-"""The one slice order: natural, case-insensitive, and the same in every listing of a folder."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -40,7 +38,6 @@ def test_equal_natural_keys_have_a_fixed_order() -> None:
 
 
 def test_denoise_reads_planes_in_slice_order(tmp_path: Path) -> None:
-    # Plain text order would put s_10 before s_9 and give 3D denoising the wrong Z neighbours.
     for index in (9, 10, 11):
         tifffile.imwrite(tmp_path / f"s_{index}.tif", np.full((4, 4), index, dtype=np.uint8))
     metadata = get_metadata(tmp_path)
